@@ -17,7 +17,7 @@ interface Common {
 export interface TipRow {
   label: string;
   value: string;
-  /** 系列の色（行頭の印）。 */
+  /** 系列の色（名前を系列の文字色で書く）。 */
   token?: Token;
 }
 

@@ -35,7 +35,7 @@ export function scatterTicks(min: number, max: number, count = 5, integer = fals
 export function layoutScatter(ctx: Ctx, f: ScatterFigure, top: number): number {
   const groups = [...new Set(f.points.map((p) => p.group).filter((g): g is string => g !== undefined))];
   const color = (g: string | undefined): Token => (g === undefined ? "s1" : (SERIES[groups.indexOf(g)] ?? "muted"));
-  let y = drawLegend(ctx, groups, top, "box");
+  let y = drawLegend(ctx, groups, top).y;
   if (f.points.length === 0) return y;
 
   const [labelName, xName, yName] = [f.columns[0] || "項目", f.columns[1] || "X", f.columns[2] || "Y"];

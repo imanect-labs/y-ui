@@ -1,8 +1,9 @@
 /**
  * bar / line のレイアウト。
  *
- * マークの仕様は dataviz の指針に従う: 棒は 24px 以下・データ側の端だけ 4px の角丸・基線から伸ばす、
- * 線は 2px、点は半径 4 に 2px の背景色の縁、目盛り線は 1px の実線で控えめに、値の数字は控えめに一部だけ。
+ * 棒（縦）は同じ行の系列を 2px まで寄せた 32px 以下の太さで、データ側の端だけ太さに比例した角丸
+ * （最大 8px）・基線から伸ばす。目盛り線は淡い実線で、値の無い側には軸を伸ばさない。
+ * 線は 2px、点は半径 4 に 2px の背景色の縁、折れ線の目盛り線は細かい破線、値の数字は控えめに一部だけ。
  */
 
 import type { ChartFigure } from "../ir.js";
@@ -12,10 +13,13 @@ import { barPath, type TipRow } from "./scene.js";
 import { SERIES } from "./theme.js";
 
 const PLOT_HEIGHT = 220;
-const MAX_BAR = 24;
+const MAX_BAR = 32;
+/** 棒の角丸は太さに比例させる（太い棒ほど丸く、細い棒は角が潰れないように）。 */
+const barRadius = (w: number) => Math.min(8, w * 0.28);
 const GAP = 2;
-/** 目盛り線は細かい破線にして、データより目立たせない（基線は実線）。 */
+/** 折れ線の目盛り線は細かい破線にして、データより目立たせない（基線は実線）。棒は淡い実線。 */
 const GRID_DASH = "2 4";
+const gridDash = (f: ChartFigure, t: number) => (t === 0 || f.kind === "bar" ? {} : { dash: GRID_DASH });
 
 function seriesNames(f: ChartFigure): string[] {
   return f.columns.slice(1);
@@ -72,8 +76,9 @@ function rowExtent(f: ChartFigure, values: (number | null)[]): [number, number] 
 /** 棒・折れ線を描く。凡例・単位の下に、縦向きか横向き（棒だけ）の本体を置き、下端の y を返す。 */
 export function layoutChart(ctx: Ctx, f: ChartFigure, y0: number): number {
   const names = seriesNames(f);
-  let y = drawLegend(ctx, names, y0, f.kind === "bar" ? "box" : "line");
-  if (f.unit) {
+  const legend = drawLegend(ctx, names, y0, f.unit ? ctx.labels.unit(f.unit) : undefined);
+  let y = legend.y;
+  if (f.unit && !legend.aside) {
     ctx.items.push({ t: "text", x: ctx.pad, y: y + 12, text: ctx.labels.unit(f.unit), size: SMALL_SIZE, fill: "muted" });
     y += 18;
   }
@@ -94,19 +99,24 @@ export function layoutChart(ctx: Ctx, f: ChartFigure, y0: number): number {
 /** 縦向きの目盛りと描画域の左右・1 行の区画の幅（向きの判定と描画で同じ値を使う）。 */
 function verticalAxis(ctx: Ctx, f: ChartFigure) {
   const [lo, hi] = extent(f);
-  const ticks = niceTicks(lo, hi, 5, integerValues(f));
-  const tickLabels = ticks.map((t) => formatTick(t, ctx.locale, tickStep(ticks)));
+  const all = niceTicks(lo, hi, 5, integerValues(f));
+  const step = tickStep(all);
+  let tMin = all[0]!;
+  const tMax = all[all.length - 1]!;
+  // 棒は、負の値がわずかなときに軸を 1 目盛り分まるごと伸ばさない（−5 のために −50 まで描かない）。
+  // 下の目盛りが値から目盛り半分以上離れているときだけ、値の少し下で切る
+  if (f.kind === "bar" && lo < 0 && step !== undefined && lo - tMin > step / 2) tMin = lo - (tMax - lo) * 0.06;
+  const ticks = all.filter((t) => t >= tMin - 1e-9);
+  const tickLabels = ticks.map((t) => formatTick(t, ctx.locale, step));
   const left = ctx.pad + Math.max(...tickLabels.map((l) => ctx.measure(l, SMALL_SIZE))) + 8;
   const right = ctx.width - ctx.pad;
-  return { ticks, tickLabels, left, right, band: (right - left) / f.rows.length };
+  return { ticks, tickLabels, tMin, tMax, left, right, band: (right - left) / f.rows.length };
 }
 
 /** 縦向きの棒・折れ線（目盛り・横軸のラベル・本体・ホバーの対象）を描き、下端の y を返す。 */
 function vertical(ctx: Ctx, f: ChartFigure, top: number): number {
   const S = Math.max(1, f.columns.length - 1);
-  const { ticks, tickLabels, left, right, band } = verticalAxis(ctx, f);
-  const tMin = ticks[0]!;
-  const tMax = ticks[ticks.length - 1]!;
+  const { ticks, tickLabels, tMin, tMax, left, right, band } = verticalAxis(ctx, f);
   const plotTop = top + 6;
   const plotBottom = plotTop + PLOT_HEIGHT;
   const yOf = (v: number) => plotBottom - ((v - tMin) / (tMax - tMin)) * PLOT_HEIGHT;
@@ -114,7 +124,7 @@ function vertical(ctx: Ctx, f: ChartFigure, top: number): number {
   // 目盛り線と基線
   ticks.forEach((t, i) => {
     const yy = Math.round(yOf(t)) + 0.5;
-    ctx.items.push({ t: "path", d: `M${left},${yy}H${right}`, stroke: t === 0 ? "axis" : "grid", strokeWidth: 1, ...(t === 0 ? {} : { dash: GRID_DASH }) });
+    ctx.items.push({ t: "path", d: `M${left},${yy}H${right}`, stroke: t === 0 ? "axis" : "grid", strokeWidth: 1, ...gridDash(f, t) });
     ctx.items.push({ t: "text", x: left - 8, y: yy + 4, text: tickLabels[i]!, size: SMALL_SIZE, fill: "muted", anchor: "end", tabular: true });
   });
 
@@ -190,7 +200,7 @@ function verticalBars(ctx: Ctx, f: ChartFigure, g: Geo): void {
         // 積み重ねの切れ目に 2px の背景色の隙間
         const h = Math.max(0.5, y2 - y1 - (isEnd ? 0 : GAP));
         const yy = v > 0 ? y2 - h : y1;
-        ctx.items.push({ t: "path", d: isEnd ? barPath(gx, yy, bw, h, 4, v > 0 ? "top" : "bottom") : `M${gx},${yy}h${bw}v${h}h${-bw}Z`, fill: SERIES[s % 8]!, hint: hint(f, r.label, s, v, ctx), group: `r${i}` });
+        ctx.items.push({ t: "path", d: isEnd ? barPath(gx, yy, bw, h, barRadius(bw), v > 0 ? "top" : "bottom") : `M${gx},${yy}h${bw}v${h}h${-bw}Z`, fill: SERIES[s % 8]!, hint: hint(f, r.label, s, v, ctx), group: `r${i}` });
       });
       return;
     }
@@ -199,7 +209,7 @@ function verticalBars(ctx: Ctx, f: ChartFigure, g: Geo): void {
       const x = gx + s * (bw + GAP);
       const yv = yOf(v);
       const h = Math.max(1, Math.abs(zero - yv));
-      ctx.items.push({ t: "path", d: barPath(x, Math.min(zero, yv), bw, h, 4, v >= 0 ? "top" : "bottom"), fill: SERIES[s % 8]!, hint: hint(f, r.label, s, v, ctx), group: `r${i}` });
+      ctx.items.push({ t: "path", d: barPath(x, Math.min(zero, yv), bw, h, barRadius(bw), v >= 0 ? "top" : "bottom"), fill: SERIES[s % 8]!, hint: hint(f, r.label, s, v, ctx), group: `r${i}` });
       if (showValues) {
         const text = formatValue(v, ctx.locale);
         if (ctx.measure(text, SMALL_SIZE) <= band - 2) {
@@ -268,7 +278,7 @@ function horizontalBars(ctx: Ctx, f: ChartFigure, top: number): number {
 
   ticks.forEach((t) => {
     const xx = Math.round(xOf(t)) + 0.5;
-    ctx.items.push({ t: "path", d: `M${xx},${plotTop}V${plotBottom}`, stroke: t === 0 ? "axis" : "grid", strokeWidth: 1, ...(t === 0 ? {} : { dash: GRID_DASH }) });
+    ctx.items.push({ t: "path", d: `M${xx},${plotTop}V${plotBottom}`, stroke: t === 0 ? "axis" : "grid", strokeWidth: 1, ...gridDash(f, t) });
     ctx.items.push({ t: "text", x: xx, y: plotBottom + 14, text: formatTick(t, ctx.locale, tickStep(ticks)), size: SMALL_SIZE, fill: "muted", anchor: "middle", tabular: true });
   });
 
