@@ -23,7 +23,7 @@ export function layoutRadar(ctx: Ctx, f: ChartFigure, top: number): number {
   const n = f.rows.length;
   if (n < 3) return top;
   const series = f.columns.slice(1);
-  let y = drawLegend(ctx, series, top, "line");
+  let y = drawLegend(ctx, series, top).y;
   const inner = ctx.width - ctx.pad * 2;
   // 観点の名前の分だけ外側を空ける
   const labelW = Math.min(110, Math.max(...f.rows.map((r) => ctx.measure(r.label, TEXT))));

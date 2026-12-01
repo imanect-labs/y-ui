@@ -350,7 +350,7 @@ downloadFigure(figure, "png", { scale: 2 });       // or "svg"; colors baked in 
 
 `copyFigure` puts several formats on the clipboard at once, so Word, Google Docs, Gmail and Notion get an image, Slack and plain editors get a Markdown table, and Yui-aware apps get the editable source back. Call it inside a click handler (Safari only allows clipboard writes there).
 
-One layout drives both SVG and React output, so exports look exactly like the screen. On screen, charts show values on hover (or with arrow keys) and highlight the category; flowcharts highlight the hovered box and its connections. The default look is quiet — outlined cards, dashed grid lines, muted seasonal hues — and the palette is validated for color-vision deficiencies in both light and dark. Dark mode follows `<html class="dark">` or `data-theme`, then the OS. Override anything with CSS variables (`--yui-s1` … `--yui-s8`, `--yui-ink`, `--yui-font`, …).
+One layout drives both SVG and React output, so exports look exactly like the screen. On screen, charts show values on hover (or with arrow keys) and highlight the category; flowcharts highlight the hovered box and its connections. The default look is soft — tinted legend chips, rounded bars, borderless callouts, muted seasonal hues — and the palette is validated for color-vision deficiencies in both light and dark. Dark mode follows `<html class="dark">` or `data-theme`, then the OS. Override anything with CSS variables (`--yui-s1` … `--yui-s8`, `--yui-ink`, `--yui-font`, …).
 
 ## Prompting a model
 

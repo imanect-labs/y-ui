@@ -1,9 +1,9 @@
 /** 図の共通部分（見出し・凡例・注記）と、数値の書式・目盛り。 */
 
 import type { Figure } from "../ir.js";
-import { estimate, wrap, type Measure } from "./measure.js";
+import { estimate, fit, wrap, type Measure } from "./measure.js";
 import type { Item, Target } from "./scene.js";
-import { SERIES } from "./theme.js";
+import { SERIES, SERIES_INK, WASH_OPACITY } from "./theme.js";
 
 export interface LayoutOptions {
   /** 描画幅（px）。既定 640。 */
@@ -89,26 +89,40 @@ export function drawTitle(ctx: Ctx, f: Figure, y: number): number {
   return y + lines.length * 20 + 6;
 }
 
-/** 系列の凡例（2 系列以上のときだけ）。次に使える y を返す。 */
-export function drawLegend(ctx: Ctx, names: string[], y: number, mark: "box" | "line"): number {
-  if (names.length < 2) return y;
+/** 凡例のチップの高さ・行の高さ・チップの間。 */
+const CHIP_H = 22;
+const CHIP_ROW = 28;
+const CHIP_GAP = 6;
+const CHIP_PAD = 10;
+
+/**
+ * 系列の凡例（2 系列以上のときだけ）。色の点や線の印は置かず、系列色の淡い地のチップに
+ * 系列の文字色で名前を書く。`aside`（単位など）は 1 行に収まれば右端に置く。
+ * 次に使える y と、aside を置いたかを返す。
+ */
+export function drawLegend(ctx: Ctx, names: string[], y: number, aside?: string): { y: number; aside: boolean } {
+  if (names.length < 2) return { y, aside: false };
+  const right = ctx.width - ctx.pad;
   let x = ctx.pad;
   let row = 0;
   for (let i = 0; i < names.length; i++) {
-    const label = names[i]!;
-    const w = 14 + ctx.measure(label, BODY_SIZE) + 16;
-    if (x + w > ctx.width - ctx.pad && x > ctx.pad) {
+    const label = fit(names[i]!, right - ctx.pad - CHIP_PAD * 2, BODY_SIZE, ctx.measure, 600);
+    const w = ctx.measure(label, BODY_SIZE, 600) + CHIP_PAD * 2;
+    if (x + w > right && x > ctx.pad) {
       x = ctx.pad;
       row++;
     }
-    const cy = y + 8 + row * 20;
-    const token = SERIES[i % SERIES.length]!;
-    if (mark === "box") ctx.items.push({ t: "circle", cx: x + 5, cy, r: 4, fill: token });
-    else ctx.items.push({ t: "path", d: `M${x},${cy}H${x + 12}`, stroke: token, strokeWidth: 2 });
-    ctx.items.push({ t: "text", x: x + 16, y: cy + 4, text: label, size: BODY_SIZE, fill: "ink2" });
-    x += w;
+    const top = y + row * CHIP_ROW;
+    ctx.items.push({ t: "rect", x, y: top, w, h: CHIP_H, r: CHIP_H / 2, fill: SERIES[i % SERIES.length]!, opacity: WASH_OPACITY });
+    ctx.items.push({ t: "text", x: x + w / 2, y: top + 15.5, text: label, size: BODY_SIZE, weight: 600, fill: SERIES_INK[i % SERIES_INK.length]!, anchor: "middle" });
+    x += w + CHIP_GAP;
   }
-  return y + (row + 1) * 20 + 4;
+  let placed = false;
+  if (aside && row === 0 && x + 12 + ctx.measure(aside, SMALL_SIZE) <= right) {
+    ctx.items.push({ t: "text", x: right, y: y + 15, text: aside, size: SMALL_SIZE, fill: "muted", anchor: "end" });
+    placed = true;
+  }
+  return { y: y + row * CHIP_ROW + CHIP_H + 10, aside: placed };
 }
 
 /** 注記を置き、次に使える y を返す。 */

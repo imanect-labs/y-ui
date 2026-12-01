@@ -1,7 +1,8 @@
 /**
  * callout（注意書き）と map（地図）の静止画のレイアウト。
  *
- * - callout: 淡い面に、種類の印（i・✓・!・×）と見出し・本文・箇条書き。
+ * - callout: 種類の色の淡い面（枠線なし）に、種類の印（i・✓・!・×）と見出し・本文・箇条書き。
+ *   箇条書きの行頭は色の点ではなく細いダッシュ。
  * - map: 背景の地図は描かず、地点の位置関係（緯度・経度をそのまま平面に）と道順だけを描く。
  *   画面ではホストが地図の部品で描く（React の renderMap）。
  */
@@ -10,7 +11,7 @@ import type { CalloutFigure, MapFigure } from "../ir.js";
 import type { Ctx } from "./frame.js";
 import { fit, wrap } from "./measure.js";
 import { HEAD, HEAD_LH, META, PAD, RADIUS, TEXT, TEXT_LH } from "./style.js";
-import type { Token } from "./theme.js";
+import { type Token, WASH_OPACITY } from "./theme.js";
 
 const TONE: Record<CalloutFigure["tone"], { token: Token; mark: string }> = {
   info: { token: "s1", mark: "i" },
@@ -30,7 +31,7 @@ export function layoutCallout(ctx: Ctx, f: CalloutFigure, top: number): number {
   const bodyH = title.length * HEAD_LH + (title.length ? 4 : 0) + paras.reduce((a, p) => a + p.length * TEXT_LH + 4, 0) + items.reduce((a, l) => a + l.length * TEXT_LH + 2, 0);
   const h = PAD * 2 + Math.max(22, bodyH);
   const y0 = top + 2;
-  ctx.items.push({ t: "rect", x: ctx.pad + 0.5, y: y0 + 0.5, w: inner - 1, h: h - 1, r: RADIUS, fill: "surface2", stroke: "border", strokeWidth: 1 });
+  ctx.items.push({ t: "rect", x: ctx.pad, y: y0, w: inner, h, r: RADIUS, fill: tone.token, opacity: WASH_OPACITY });
   ctx.items.push({ t: "circle", cx: ctx.pad + PAD + 11, cy: y0 + PAD + 11, r: 11, fill: tone.token });
   ctx.items.push({ t: "text", x: ctx.pad + PAD + 11, y: y0 + PAD + 15.5, text: tone.mark, size: META + 1, weight: 700, fill: f.tone === "warning" ? "ink" : "surface", anchor: "middle" });
   let y = y0 + PAD;
@@ -41,7 +42,7 @@ export function layoutCallout(ctx: Ctx, f: CalloutFigure, top: number): number {
     y += p.length * TEXT_LH + 4;
   });
   items.forEach((l) => {
-    ctx.items.push({ t: "circle", cx: tx + 4, cy: y + 10, r: 2.5, fill: "muted" });
+    ctx.items.push({ t: "text", x: tx, y: y + 15, text: "–", size: TEXT, fill: "muted" });
     l.forEach((t, k) => ctx.items.push({ t: "text", x: tx + 14, y: y + 15 + k * TEXT_LH, text: t, size: TEXT, fill: "ink" }));
     y += l.length * TEXT_LH + 2;
   });

@@ -26,7 +26,7 @@ import type { Diagnostic, Figure, Kind, MapFigure } from "../ir.js";
 import { parseBlock } from "../parse.js";
 import { layout, type LayoutOptions } from "../render/layout.js";
 import type { Item, Scene, Target } from "../render/scene.js";
-import { FONT, paint, themeCss, type ThemeMode, type Token } from "../render/theme.js";
+import { FONT, inkOf, paint, themeCss, type ThemeMode, type Token } from "../render/theme.js";
 import { AppView, type AppViewProps } from "./app.js";
 import { AskView, PlanView } from "./ask.js";
 import { CalcView } from "./calc.js";
@@ -292,8 +292,8 @@ function Interactive(props: {
             h(
               "div",
               { key: i, style: { display: "flex", alignItems: "center", gap: 6 } },
-              r.token ? h("span", { style: { width: 8, height: 8, borderRadius: 999, flex: "none", background: paint(r.token, mode) } }) : null,
-              r.label ? h("span", { style: { color: paint("ink2", mode) } }, r.label) : null,
+              // 系列は行頭の色の点ではなく、名前の文字色で示す
+              r.label ? h("span", { style: r.token ? { color: paint(inkOf(r.token), mode), fontWeight: 600 } : { color: paint("ink2", mode) } }, r.label) : null,
               h("span", { style: { marginLeft: "auto", paddingLeft: 12, fontWeight: 600, fontVariantNumeric: "tabular-nums" } }, r.value),
             ),
           ),
