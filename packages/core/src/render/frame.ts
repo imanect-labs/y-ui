@@ -3,7 +3,7 @@
 import type { Figure } from "../ir.js";
 import { estimate, fit, wrap, type Measure } from "./measure.js";
 import type { Item, Target } from "./scene.js";
-import { SERIES, SERIES_INK, WASH_OPACITY } from "./theme.js";
+import { inkOf, SERIES, type Token, WASH_OPACITY } from "./theme.js";
 
 export interface LayoutOptions {
   /** 描画幅（px）。既定 640。 */
@@ -90,10 +90,21 @@ export function drawTitle(ctx: Ctx, f: Figure, y: number): number {
 }
 
 /** 凡例のチップの高さ・行の高さ・チップの間。 */
-const CHIP_H = 22;
+export const CHIP_H = 22;
 const CHIP_ROW = 28;
 const CHIP_GAP = 6;
-const CHIP_PAD = 10;
+export const CHIP_PAD = 10;
+
+/**
+ * 系列の名前のチップ（凡例・円グラフの項目名）。系列色を WASH_OPACITY で敷いた角の丸い地に、
+ * 系列の文字色で名前を書く。色の点を文字の横に置かず、名前そのものに色を持たせる。
+ * 灰色（円グラフの 9 項目目以降）の地では、灰色の文字は読みにくいので ink2 で書く。
+ */
+export function drawChip(ctx: Ctx, x: number, top: number, w: number, label: string, token: Token, size: number, group?: string): void {
+  const g = group ? { group } : {};
+  ctx.items.push({ t: "rect", x, y: top, w, h: CHIP_H, r: CHIP_H / 2, fill: token, opacity: WASH_OPACITY, ...g });
+  ctx.items.push({ t: "text", x: x + w / 2, y: top + 11 + size * 0.375, text: label, size, weight: 600, fill: token === "muted" ? "ink2" : inkOf(token), anchor: "middle", ...g });
+}
 
 /**
  * 系列の凡例（2 系列以上のときだけ）。色の点や線の印は置かず、系列色の淡い地のチップに
@@ -113,8 +124,7 @@ export function drawLegend(ctx: Ctx, names: string[], y: number, aside?: string)
       row++;
     }
     const top = y + row * CHIP_ROW;
-    ctx.items.push({ t: "rect", x, y: top, w, h: CHIP_H, r: CHIP_H / 2, fill: SERIES[i % SERIES.length]!, opacity: WASH_OPACITY });
-    ctx.items.push({ t: "text", x: x + w / 2, y: top + 15.5, text: label, size: BODY_SIZE, weight: 600, fill: SERIES_INK[i % SERIES_INK.length]!, anchor: "middle" });
+    drawChip(ctx, x, top, w, label, SERIES[i % SERIES.length]!, BODY_SIZE);
     x += w + CHIP_GAP;
   }
   let placed = false;

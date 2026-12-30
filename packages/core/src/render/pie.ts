@@ -7,14 +7,13 @@
 
 import type { ChartFigure } from "../ir.js";
 import { share } from "../text.js";
-import { type Ctx, formatValue, withUnit } from "./frame.js";
+import { CHIP_H, CHIP_PAD, type Ctx, drawChip, formatValue, withUnit } from "./frame.js";
 import { fit } from "./measure.js";
 import { META, TEXT } from "./style.js";
 import { SERIES, type Token } from "./theme.js";
 
 const MAX_DIAMETER = 200;
 const ROW = 28;
-const DOT = 5;
 /** 凡例を横に置く最小の幅。これより狭ければ下に置く。 */
 const SIDE_LEGEND_MIN = 460;
 /** 凡例の幅の上限（値が項目名から離れすぎないように）。 */
@@ -76,7 +75,7 @@ export function layoutPie(ctx: Ctx, f: ChartFigure, top: number): number {
   while (totalSize > 12 && ctx.measure(totalText, totalSize, 600) > r * 1.7) totalSize -= 1;
   ctx.items.push({ t: "text", x: cx, y: cy + totalSize * 0.75, text: fit(totalText, r * 1.8, totalSize, ctx.measure, 600), size: totalSize, weight: 600, fill: "ink", anchor: "middle", tabular: true });
 
-  // 凡例（色の印・項目・値・割合）
+  // 凡例（項目名のチップ・値・割合）。項目名は扇の色の淡い地に載せ、文字の横に色の点は置かない。
   const lx = side ? ctx.pad + D + 36 : ctx.pad;
   const lw = Math.min(LEGEND_MAX, side ? ctx.width - ctx.pad - lx : inner);
   let ly = side ? top + 8 + Math.max(0, R - (f.rows.length * ROW) / 2) : cy + R + 20;
@@ -84,14 +83,14 @@ export function layoutPie(ctx: Ctx, f: ChartFigure, top: number): number {
   const shareTexts = values.map((v) => share(v, total));
   const valueW = Math.max(...valueTexts.map((t) => ctx.measure(t, META)));
   const shareW = Math.max(...shareTexts.map((t) => ctx.measure(t, TEXT, 600)));
-  const labelW = Math.max(40, lw - 18 - valueW - shareW - 28);
+  const labelW = Math.max(40, lw - valueW - shareW - 28);
   const legendTop = ly;
   f.rows.forEach((row, i) => {
     const y = ly + ROW / 2;
     const group = `s${i}`;
     const refs = row.refs.length ? ` ${row.refs.map((n) => `[${n}]`).join("")}` : "";
-    ctx.items.push({ t: "circle", cx: lx + DOT + 1, cy: y, r: DOT, fill: sliceColor(i), group });
-    ctx.items.push({ t: "text", x: lx + 18, y: y + 4.5, text: fit(row.label + refs, labelW, TEXT, ctx.measure), size: TEXT, fill: "ink", group });
+    const label = fit(row.label + refs, labelW - CHIP_PAD * 2, TEXT, ctx.measure, 600);
+    drawChip(ctx, lx, y - CHIP_H / 2, ctx.measure(label, TEXT, 600) + CHIP_PAD * 2, label, sliceColor(i), TEXT, group);
     ctx.items.push({ t: "text", x: lx + lw - shareW - 14, y: y + 4.5, text: valueTexts[i]!, size: META, fill: "muted", anchor: "end", tabular: true, group });
     ctx.items.push({ t: "text", x: lx + lw, y: y + 4.5, text: shareTexts[i]!, size: TEXT, weight: 600, fill: "ink", anchor: "end", tabular: true, group });
 

@@ -3,7 +3,7 @@
  *
  * どちらも、見出しの付いた淡い面に箇条書きを入れて並べる（幅が狭ければ縦に積む）。
  * - proscons: 左がメリット（緑の ✓）、右がデメリット（赤の −）。
- * - swot: 2 × 2。見出しの左に S・W・O・T の札。
+ * - swot: 2 × 2。見出しの左に S・W・O・T の札。項目の行頭は「–」（文字の横に点は置かない）。
  */
 
 import type { ListItem, ProsConsFigure, SwotFigure } from "../ir.js";
@@ -66,10 +66,10 @@ function drawPanel(ctx: Ctx, p: Panel, m: Measured, x: number, y: number, w: num
   m.items.forEach((it, i) => {
     if (i > 0) yy += ITEM_GAP;
     const bx = x + PAD;
-    // 項目の行頭: メリットは ✓、デメリットは −、swot は点
+    // 項目の行頭: メリットは ✓、デメリットは −、swot は「–」
     if (p.icon === "check") check(ctx, bx, yy + 10, p.token, g);
     else if (p.icon === "minus") ctx.items.push({ t: "path", d: `M${bx + 1},${yy + 10}H${bx + 10}`, stroke: p.token, strokeWidth: 2, group: g });
-    else ctx.items.push({ t: "circle", cx: bx + 5, cy: yy + 10, r: 2.75, fill: "muted", group: g });
+    else ctx.items.push({ t: "text", x: bx, y: yy + 14.5, text: "–", size: TEXT, fill: "muted", group: g });
     it.text.forEach((l, k) => ctx.items.push({ t: "text", x: bx + BULLET_W, y: yy + 14.5 + k * TEXT_LH, text: l, size: TEXT, fill: "ink", group: g }));
     yy += it.text.length * TEXT_LH;
     it.desc.forEach((l, k) => ctx.items.push({ t: "text", x: bx + BULLET_W, y: yy + 13 + k * DESC_LH, text: l, size: META, fill: "muted", group: g }));
