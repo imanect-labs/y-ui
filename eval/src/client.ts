@@ -43,7 +43,10 @@ export interface Endpoint {
 export interface ChatResult {
   text: string;
   toolCalls: { id: string; name: string; arguments: string }[];
-  usage?: { promptTokens: number; completionTokens: number; reasoningTokens?: number };
+  /** cachedTokens は promptTokens のうちキャッシュから読んだ分、costUsd は提供元が返した金額。どちらも返ってきたときだけ入れる。 */
+  usage?: { promptTokens: number; completionTokens: number; reasoningTokens?: number; cachedTokens?: number; costUsd?: number };
+  /** 実際に応答した提供元（中継のサービスが返したとき）。 */
+  provider?: string;
   finishReason?: string;
   /** 最初の本文トークンまでの時間。 */
   ttftMs?: number;
@@ -56,6 +59,8 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     readonly body: string,
+    /** 応答が始まってから切れた（課金されたかもしれない）。 */
+    readonly midStream = false,
   ) {
     super(`HTTP ${status}: ${body.slice(0, 500)}`);
   }
@@ -103,11 +108,15 @@ export async function chat(ep: Endpoint, req: ChatRequest, figureReady?: (text: 
         const data = line.slice(5).trim();
         if (data === "[DONE]") continue;
         const ev = JSON.parse(data) as StreamEvent;
-        if (ev.error) throw new HttpError(ev.error.code ?? 500, JSON.stringify(ev));
+        if (ev.error) throw new HttpError(Number(ev.error.code) || 500, JSON.stringify(ev), true);
+        if (ev.provider) out.provider = ev.provider;
         if (ev.usage) {
           out.usage = { promptTokens: ev.usage.prompt_tokens, completionTokens: ev.usage.completion_tokens };
           const r = ev.usage.completion_tokens_details?.reasoning_tokens;
           if (r !== undefined) out.usage.reasoningTokens = r;
+          const cached = ev.usage.prompt_tokens_details?.cached_tokens;
+          if (typeof cached === "number") out.usage.cachedTokens = cached;
+          if (typeof ev.usage.cost === "number") out.usage.costUsd = ev.usage.cost;
         }
         for (const choice of ev.choices ?? []) {
           if (choice.finish_reason) out.finishReason = choice.finish_reason;
@@ -132,7 +141,7 @@ export async function chat(ep: Endpoint, req: ChatRequest, figureReady?: (text: 
       }
     }
     out.toolCalls = calls.filter(Boolean);
-    if (out.finishReason === undefined) throw new HttpError(502, "stream ended without finish_reason");
+    if (out.finishReason === undefined) throw new HttpError(502, "stream ended without finish_reason", true);
     out.totalMs = performance.now() - started;
     if (figureReady && out.firstFigureMs === undefined && figureReady(out.text)) out.firstFigureMs = out.totalMs;
     return out;
@@ -142,10 +151,17 @@ export async function chat(ep: Endpoint, req: ChatRequest, figureReady?: (text: 
 }
 
 interface StreamEvent {
-  error?: { code?: number; message?: string };
+  error?: { code?: number | string; message?: string };
+  provider?: string;
   choices?: {
     delta?: { content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
     finish_reason?: string | null;
   }[];
-  usage?: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: { reasoning_tokens?: number } };
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    completion_tokens_details?: { reasoning_tokens?: number } | null;
+    prompt_tokens_details?: { cached_tokens?: number } | null;
+    cost?: number | null;
+  };
 }

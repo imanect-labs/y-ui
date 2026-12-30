@@ -6,6 +6,12 @@
  *   pnpm eval truncation                  生成途中で切れたときの検証（モデル不要）
  *   pnpm eval run --models gemma,luna --arms A,B,C,D,E [--efforts low] [--seeds 3] [--mock] ...
  *   pnpm eval report <dir> [--effort low] レポートを <dir>/report.md に書く
+ *                                         --set core100（eval/tasks/sets.json の組）、--budget-usd 10（費用の上限。
+ *                                         単価のあるモデルでは必須）、--ledger FILE（使った額の台帳。実行をまたいで積む）
+ *   pnpm eval estimate --models … [--set core100] [--seeds 2]
+ *                                         回す前の費用の見積もり（モデルは呼ばない）
+ *   pnpm eval baseline <dir…> [--out F]   複数のモデルの結果を、条件がそろっていることを確かめてまとめる
+ *   pnpm eval build-sets                  課題の組を選び直して eval/tasks/sets.json に書く
  *   pnpm eval rescore <dir>               保存した出力を採点し直す
  *   pnpm eval pilot-export --dir D [--per-category 3] [--arms A,B,C,D,E]
  *                                         予備評価: プロンプトを D/prompts-<方式>.md に書き出す
@@ -20,9 +26,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ARMS, armApplies, buildMessages, loadShikiTool, type ArmId, type ShikiTool } from "./prompts.js";
+import { loadRun, mismatches, renderBaseline } from "./baseline.js";
+import { estimate } from "./estimate.js";
 import { renderReport } from "./report.js";
+import { loadSets, selectBase281, selectCore, SETS_PATH } from "./sets.js";
 import { exportPrompts, exportRepairs, ingestAnswers, PILOT_NOTES, sampleTasks } from "./pilot.js";
-import { readResults, rescore, run } from "./run.js";
+import { loadModels, readResults, rescore, run } from "./run.js";
 import { buildTasks, loadTasks, TASKS_PATH } from "./tasks/index.js";
 import { checkCase, summarize, truncationCases } from "./truncation.js";
 
@@ -51,6 +60,25 @@ function shikiFrom(opts: Record<string, string | true>, arms: readonly ArmId[]):
   if (!arms.some((a) => a === "A" || a === "A2" || a === "F" || a === "G" || a === "H" || a === "I")) return null;
   const root = str(opts["shiki-root"], process.env.SHIKI_ROOT ?? resolve(ROOT, "../shiki-platform"));
   return loadShikiTool(root);
+}
+
+/** --set・--categories・--tasks・--limit で課題を絞る。 */
+function pickTasks(opts: Record<string, string | true>) {
+  const categories = opts.categories === undefined ? null : list(opts.categories, "");
+  const ids = opts.tasks === undefined ? null : new Set(list(opts.tasks, ""));
+  const limit = opts.limit === undefined ? Infinity : Number(opts.limit);
+  let inSet: Set<string> | null = null;
+  if (opts.set !== undefined) {
+    const name = str(opts.set, "");
+    const set = loadSets()[name];
+    if (!set) throw new Error(`eval/tasks/sets.json に ${name} がありません`);
+    inSet = new Set(set);
+  }
+  return loadTasks()
+    .filter((t) => (inSet ? inSet.has(t.id) : true))
+    .filter((t) => (categories ? categories.includes(t.category) : true))
+    .filter((t) => (ids ? ids.has(t.id) : true))
+    .slice(0, limit);
 }
 
 async function main(): Promise<void> {
@@ -91,13 +119,7 @@ async function main(): Promise<void> {
     case "run": {
       const arms = list(opts.arms, "A,B,C,D,E") as ArmId[];
       for (const a of arms) if (!ARMS.includes(a)) throw new Error(`不明な方式: ${a}`);
-      const categories = opts.categories === undefined ? null : list(opts.categories, "");
-      const ids = opts.tasks === undefined ? null : new Set(list(opts.tasks, ""));
-      const limit = opts.limit === undefined ? Infinity : Number(opts.limit);
-      const tasks = loadTasks()
-        .filter((t) => (categories ? categories.includes(t.category) : true))
-        .filter((t) => (ids ? ids.has(t.id) : true))
-        .slice(0, limit);
+      const tasks = pickTasks(opts);
       const runId = str(opts["run-id"], new Date().toISOString().replace(/[:.]/g, "-"));
       const outDir = str(opts.out, join(ROOT, "eval/results", runId));
       const padChars = Number(str(opts["pad-chars"], "0"));
@@ -113,6 +135,7 @@ async function main(): Promise<void> {
         shiki: shikiFrom(opts, arms),
         mock: opts.mock === true,
         ...(opts["max-requests"] !== undefined ? { maxRequests: Number(opts["max-requests"]) } : {}),
+        ...(opts["budget-usd"] !== undefined ? { budget: { limitUsd: Number(opts["budget-usd"]), ledger: str(opts.ledger, join(ROOT, "eval/results/ledger.jsonl")) } } : {}),
         ...(padChars > 0 ? { pad: { dir: str(opts["pad-dir"], resolve(ROOT, "../shiki-platform/docs")), chars: padChars } } : {}),
       };
       const planned = cfg.models.length * cfg.efforts.length * cfg.seeds * arms.reduce((n, a) => n + tasks.filter((t) => armApplies(a, t)).length, 0);
@@ -122,6 +145,43 @@ async function main(): Promise<void> {
       const report = renderReport(readResults(outDir), { effort: str(opts.effort, cfg.efforts[0]!) });
       writeFileSync(join(outDir, "report.md"), `${report}\n`);
       console.log(`レポート: ${join(outDir, "report.md")}`);
+      return;
+    }
+    case "build-sets": {
+      const tasks = loadTasks();
+      const sets = { core100: selectCore(tasks), base281: selectBase281(tasks) };
+      writeFileSync(SETS_PATH, `${JSON.stringify(sets, null, 1)}\n`);
+      for (const [name, ids] of Object.entries(sets)) console.log(`${name}: ${ids.length} 件`);
+      return;
+    }
+    case "estimate": {
+      const shiki = shikiFrom(opts, ["I"])!;
+      const tasks = pickTasks(opts).filter((t) => armApplies("I", t));
+      const seeds = Number(str(opts.seeds, "2"));
+      const models = loadModels();
+      const names = opts.models === undefined ? Object.keys(models).filter((m) => models[m]!.price) : list(opts.models, "");
+      console.log(`方式 I、課題 ${tasks.length} 件 × ${seeds} 回。単価は USD / 100 万トークン。\n`);
+      console.log("| モデル | 単価（入力 / キャッシュ / 出力） | 入力（万） | 出力（万） | 見込み | 多め | 起こりうる最大 |\n|---|---|---:|---:|---:|---:|---:|");
+      const total = { usd: 0, highUsd: 0, maxUsd: 0 };
+      for (const m of names) {
+        const cfg = models[m];
+        if (!cfg?.price) throw new Error(`${m}: models.json に単価がありません`);
+        const e = estimate(tasks, seeds, cfg.price, cfg.maxTokens, shiki);
+        total.usd += e.usd;
+        total.highUsd += e.highUsd;
+        total.maxUsd += e.maxUsd;
+        console.log(`| ${m}（${cfg.model}） | ${cfg.price.input} / ${cfg.price.cachedInput} / ${cfg.price.output} | ${(e.inputTokens / 1e4).toFixed(0)} | ${(e.outputTokens / 1e4).toFixed(0)} | $${e.usd.toFixed(2)} | $${e.highUsd.toFixed(2)} | $${e.maxUsd.toFixed(2)} |`);
+      }
+      console.log(`| 合計 | | | | $${total.usd.toFixed(2)} | $${total.highUsd.toFixed(2)} | $${total.maxUsd.toFixed(2)} |`);
+      return;
+    }
+    case "baseline": {
+      if (positional.length === 0) throw new Error("結果のディレクトリを指定してください（複数可）");
+      const runs = positional.map(loadRun);
+      const md = renderBaseline(runs);
+      if (typeof opts.out === "string") writeFileSync(opts.out, md);
+      console.log(md);
+      if (mismatches(runs).length > 0) process.exitCode = 1;
       return;
     }
     case "report": {
@@ -178,7 +238,7 @@ async function main(): Promise<void> {
       return;
     }
     default:
-      console.log("使い方: pnpm eval <build-tasks|prompts|truncation|run|report|rescore> …（eval/src/cli.ts の冒頭を参照）");
+      console.log("使い方: pnpm eval <build-tasks|build-sets|prompts|truncation|estimate|run|report|baseline|rescore> …（eval/src/cli.ts の冒頭を参照）");
       process.exitCode = cmd ? 1 : 0;
   }
 }

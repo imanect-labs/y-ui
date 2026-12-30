@@ -9,6 +9,7 @@ import { scoreChecklist, scoreCompare, scoreProsCons, scoreSwot } from "./score-
 import { scoreApp, scoreAsk, scoreCallout, scoreMap, scorePlan } from "./score-v10.js";
 import { flowAsSteps, scoreCalc, scoreCards, scoreFunnel, scoreGantt, scoreProgress, scoreQuadrant, scoreScatter, scoreSteps, scoreTimeline, scoreTree } from "./score-v07.js";
 import { matchByText, norm, similarity } from "./similarity.js";
+import { scoreAnswer, scoreAskNeeded, scoreTable } from "./score-dialog.js";
 import type { EvalTask } from "./tasks/types.js";
 
 export interface Extraction {
@@ -37,14 +38,14 @@ export interface Score {
 }
 
 /** 値の一致（相対誤差 0.5%）。 */
-function same(a: number, b: number): boolean {
+export function same(a: number, b: number): boolean {
   return Math.abs(a - b) <= 0.005 * Math.max(Math.abs(a), Math.abs(b)) + 1e-9;
 }
 
 /** 単位の取り方の違い（`120万円` と `1200000`）を吸収するための倍率候補。 */
-const SCALES = [1, 1e4, 1e-4, 1e8, 1e-8, 1e3, 1e-3, 1e6, 1e-6, 1e2, 1e-2];
+export const SCALES = [1, 1e4, 1e-4, 1e8, 1e-8, 1e3, 1e-3, 1e6, 1e-6, 1e2, 1e-2];
 
-function numericValues(f: Figure): number[] {
+export function numericValues(f: Figure): number[] {
   if (isChart(f)) return f.rows.flatMap((r) => r.values.filter((v): v is number => v !== null));
   if (f.kind === "stat") return f.items.flatMap((i) => (i.num === undefined ? [] : [i.num]));
   if (f.kind === "scatter") return f.points.flatMap((p) => [p.x, p.y]);
@@ -53,8 +54,13 @@ function numericValues(f: Figure): number[] {
   return [];
 }
 
-export function scoreTask(task: EvalTask, ex: Extraction): Score {
+/**
+ * @param text 回答の全文。文章で答える課題（followup-query・ask-needed）と、文章に書いた件数（tool-*）で使う。
+ */
+export function scoreTask(task: EvalTask, ex: Extraction, text = ""): Score {
   const produced = ex.figures.length > 0;
+  if (task.category === "followup-query") return scoreAnswer(task, ex, text);
+  if (task.category === "ask-needed") return scoreAskNeeded(task, ex, text);
   if (task.expect === "none") {
     const numericFigures = ex.figures.filter((f) => numericValues(f).length > 0);
     const fabricated = numericFigures.reduce((s, f) => s + numericValues(f).length, 0);
@@ -66,7 +72,7 @@ export function scoreTask(task: EvalTask, ex: Extraction): Score {
   for (const f of ex.figures) {
     // 図の種類に合う正解（無ければ主の正解）と比べる
     const gold = [task.gold!, ...(task.altGolds ?? [])].find((g) => g.kind === f.kind) ?? task.gold!;
-    const s = scoreFigure(task, gold, f);
+    const s = task.table ? scoreTable(task, f, text) : scoreFigure(task, gold, f);
     if (!best || s.semantic + (s.pass ? 1 : 0) > best.semantic + (best.pass ? 1 : 0)) best = s;
   }
   if (!best) {
@@ -76,12 +82,23 @@ export function scoreTask(task: EvalTask, ex: Extraction): Score {
   return best;
 }
 
+/** 並び順も正解と同じか（同じ名前の行の順）。 */
+function sameOrder(gold: ChartFigure, f: ChartFigure): boolean {
+  const map = matchByText(gold.rows.map((r) => r.label), f.rows.map((r) => r.label));
+  const at = gold.rows.map((_, i) => map.get(i)).filter((i): i is number => i !== undefined);
+  return at.every((v, i) => i === 0 || v > at[i - 1]!);
+}
+
 function scoreFigure(task: EvalTask, gold: Figure, f: Figure): Score {
   // incompatible: Shiki の円グラフ・表など、bar/line に写したが種類としては別物の図（extract/shiki.ts）。
   const kindOk = task.acceptKinds.includes(f.kind) && !(f as { incompatible?: boolean }).incompatible;
   const base = { syntaxOk: true, produced: true, kindOk };
   if (isChart(gold) && isChart(f)) {
     const s = scoreChart(gold, f);
+    if (task.ordered) {
+      const ordered = sameOrder(gold, f);
+      return { ...base, ...s, pass: kindOk && s.pass && ordered, detail: { ...s.detail, ordered } };
+    }
     return { ...base, ...s, pass: kindOk && s.pass };
   }
   if (gold.kind === "stat" && f.kind === "stat") return { ...base, ...scoreStat(task, gold, f) };

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { KINDS, type Kind } from "@imanect/yui";
 import { GUIDE_RULES, guideIndex } from "@imanect/yui/guide";
 import type { ChatMessage, ToolDef } from "./client.js";
+import { loadHistoryRule, type HistoryRule } from "./history.js";
+import { readRustString } from "./rust.js";
 import { rng } from "./tasks/generate.js";
 import type { EvalTask } from "./tasks/types.js";
 
@@ -46,7 +48,11 @@ export function armIGuide(hostGuide: string): string {
 /** その方式で評価する課題か。 */
 export const V07_CATEGORIES: string[] = ["scatter", "timeline", "steps", "tree", "cards", "progress", "funnel", "quadrant", "gantt", "calc", "compare", "proscons", "swot", "checklist", "app", "ask", "plan", "radar", "treemap", "callout", "map"];
 
+/** 会話の途中（道具の結果・2 回目以降の発話）と、質問すべきかの課題。今の Shiki と同じ形の方式 I だけで測る。 */
+export const DIALOG_CATEGORIES: string[] = ["tool-10", "tool-50", "tool-200", "followup-redo", "followup-convert", "followup-query", "ask-needed", "ask-not"];
+
 export function armApplies(arm: ArmId, task: EvalTask): boolean {
+  if (DIALOG_CATEGORIES.includes(task.category)) return arm === "I";
   if (arm === "A2") return task.expect === "figure";
   if (arm === "E") return task.category === "flow" || task.category === "stack";
   // D（JSON）は比較用の方式で、v0.7 で足した種類の書き方を持たない
@@ -58,35 +64,6 @@ export function armApplies(arm: ArmId, task: EvalTask): boolean {
 
 // ------------------------------------------------------------ Shiki の emit_ui
 
-/**
- * Rust の文字列リテラルを読む（`\` + 改行 + 字下げの継続、`\"` `\n` `\\`）。
- * Shiki のプロンプトを Yui リポジトリに複製しないため、評価のたびに Shiki のソースから読む。
- */
-export function readRustString(src: string, from: number): string {
-  const start = src.indexOf('"', from);
-  let out = "";
-  for (let i = start + 1; i < src.length; i++) {
-    const ch = src[i]!;
-    if (ch === '"') return out;
-    if (ch !== "\\") {
-      out += ch;
-      continue;
-    }
-    const next = src[i + 1];
-    if (next === "\n") {
-      i++;
-      while (src[i + 1] === " " || src[i + 1] === "\t") i++;
-    } else if (next === "n") {
-      out += "\n";
-      i++;
-    } else {
-      out += next ?? "";
-      i++;
-    }
-  }
-  throw new Error("文字列リテラルが閉じていません");
-}
-
 export interface ShikiTool {
   /** Shiki の emit_ui（方式 A・A2）。Shiki から emit_ui を消した後の版では無い。 */
   tool?: ToolDef;
@@ -94,6 +71,10 @@ export interface ShikiTool {
   commit: string;
   /** Shiki がチャットの system に足す Yui の説明（`crates/chat/src/worker/yui_guide.md`）。方式 F で使う。 */
   yuiGuide?: string;
+  /** 次の発話以降の履歴に、道具の呼び出しと結果をどう残すか（Shiki の履歴の組み立て）。 */
+  history?: HistoryRule;
+  /** csv.query の説明文（道具の結果から図を書く課題で、道具の定義として渡す）。 */
+  csvQueryDescription?: string;
 }
 
 export function loadShikiTool(shikiRoot: string): ShikiTool {
@@ -122,7 +103,15 @@ export function loadShikiTool(shikiRoot: string): ShikiTool {
       },
     };
   }
-  return { commit, ...(yuiGuide ? { yuiGuide } : {}), ...(tool ? { tool } : {}) };
+  const history = loadHistoryRule(shikiRoot);
+  const csvPath = join(shikiRoot, "crates/chat/src/csv_tool.rs");
+  let csvQueryDescription: string | undefined;
+  if (existsSync(csvPath)) {
+    const src = readFileSync(csvPath, "utf8");
+    const at = src.indexOf("const QUERY_DESCRIPTION");
+    if (at >= 0) csvQueryDescription = readRustString(src, at);
+  }
+  return { commit, ...(yuiGuide ? { yuiGuide } : {}), ...(tool ? { tool } : {}), ...(history ? { history } : {}), ...(csvQueryDescription ? { csvQueryDescription } : {}) };
 }
 
 // ------------------------------------------------------------ 文脈の水増し（長い文脈の下での劣化を見る）
@@ -171,6 +160,8 @@ function paddingDocs(task: EvalTask, pad: Padding): string[] {
 // ------------------------------------------------------------ メッセージ
 
 export function userMessage(task: EvalTask, pad?: Padding): string {
+  // 会話の途中の課題は、資料を添えず発話だけを送る（材料は道具の結果と前の回答にある）
+  if (task.history || task.toolSteps) return task.question;
   const docs = [task.context, ...(pad ? paddingDocs(task, pad) : [])];
   const refs = docs.map((d, i) => `[${i + 1}]\n${d}`).join("\n\n");
   return `# 参考資料\n\n${refs}\n\n# 質問\n${task.question}`;

@@ -52,7 +52,7 @@ export function toGeminiContents(messages: ChatMessage[]): { systemInstruction?:
 interface StreamChunk {
   error?: { code?: number; message?: string; status?: string };
   candidates?: { content?: { parts?: Part[] }; finishReason?: string }[];
-  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; cachedContentTokenCount?: number };
 }
 
 export async function chatGemini(ep: Endpoint, req: ChatRequest, figureReady?: (text: string) => boolean): Promise<ChatResult> {
@@ -101,6 +101,7 @@ export async function chatGemini(ep: Endpoint, req: ChatRequest, figureReady?: (
             promptTokens: u.promptTokenCount ?? 0,
             completionTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0),
             reasoningTokens: u.thoughtsTokenCount ?? 0,
+            ...(u.cachedContentTokenCount !== undefined ? { cachedTokens: u.cachedContentTokenCount } : {}),
           };
         }
         for (const cand of ev.candidates ?? []) {

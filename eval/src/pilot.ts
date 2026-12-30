@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runArm, type ChatFn } from "./arms.js";
-import { armApplies, buildMessages, type ArmId, type ShikiTool } from "./prompts.js";
+import { DIALOG_CATEGORIES, armApplies, buildMessages, type ArmId, type ShikiTool } from "./prompts.js";
 import { resultsPath, type ResultRecord } from "./run.js";
 import { scoreTask } from "./score.js";
 import type { EvalTask } from "./tasks/types.js";
@@ -25,7 +25,8 @@ const SEP_RE = /^=== TASK (\S+) ===\s*$/m;
 /** 種類ごとに等間隔で n 件ずつ選ぶ（固定）。 */
 export function sampleTasks(tasks: EvalTask[], perCategory: number): EvalTask[] {
   const byCat = new Map<string, EvalTask[]>();
-  for (const t of tasks) byCat.set(t.category, [...(byCat.get(t.category) ?? []), t]);
+  // 会話の途中の課題は、1 往復で答えさせる予備評価では測れない
+  for (const t of tasks) if (!DIALOG_CATEGORIES.includes(t.category)) byCat.set(t.category, [...(byCat.get(t.category) ?? []), t]);
   return [...byCat.values()].flatMap((ts) => {
     const k = Math.min(perCategory, ts.length);
     return Array.from({ length: k }, (_, i) => ts[Math.floor((i * ts.length) / k)]!);
