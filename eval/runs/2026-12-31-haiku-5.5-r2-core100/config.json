@@ -1,0 +1,167 @@
+{
+  "runId": "2026-12-31-haiku-5.5-r2-core100",
+  "outDir": "eval/results/2026-12-31-haiku-5.5-r2-core100",
+  "models": [
+    "claude-haiku-5.5"
+  ],
+  "efforts": [
+    "low"
+  ],
+  "arms": [
+    "I"
+  ],
+  "seeds": 2,
+  "tasks": [
+    "bar-007",
+    "bar-019",
+    "line-006",
+    "line-016",
+    "pie-005",
+    "pie-014",
+    "scatter-003",
+    "scatter-008",
+    "progress-003",
+    "progress-007",
+    "funnel-003",
+    "funnel-007",
+    "stat-006",
+    "stat-016",
+    "long-003",
+    "long-008",
+    "jpnum-003",
+    "jpnum-008",
+    "none-unneeded-003",
+    "none-unneeded-008",
+    "none-nodata-003",
+    "none-nodata-008",
+    "flow-004",
+    "flow-011",
+    "flow-017",
+    "stack-003",
+    "stack-009",
+    "stack-014",
+    "timeline-003",
+    "timeline-008",
+    "steps-003",
+    "steps-008",
+    "tree-003",
+    "tree-008",
+    "cards-003",
+    "cards-007",
+    "quadrant-002",
+    "quadrant-005",
+    "gantt-002",
+    "gantt-005",
+    "calc-002",
+    "calc-005",
+    "calc-007",
+    "compare-002",
+    "compare-005",
+    "proscons-002",
+    "proscons-004",
+    "swot-002",
+    "swot-004",
+    "checklist-002",
+    "checklist-004",
+    "app-001",
+    "app-003",
+    "app-005",
+    "radar-002",
+    "radar-004",
+    "radar-006",
+    "treemap-002",
+    "treemap-004",
+    "treemap-006",
+    "callout-002",
+    "callout-004",
+    "callout-006",
+    "map-002",
+    "map-004",
+    "map-006",
+    "tool-10-002",
+    "tool-10-004",
+    "tool-10-007",
+    "tool-10-009",
+    "tool-50-002",
+    "tool-50-004",
+    "tool-50-007",
+    "tool-50-009",
+    "tool-200-002",
+    "tool-200-004",
+    "tool-200-007",
+    "tool-200-009",
+    "followup-redo-002",
+    "followup-redo-004",
+    "followup-redo-006",
+    "followup-redo-008",
+    "followup-convert-002",
+    "followup-convert-004",
+    "followup-convert-006",
+    "followup-convert-008",
+    "followup-query-002",
+    "followup-query-004",
+    "followup-query-006",
+    "followup-query-008",
+    "ask-needed-002",
+    "ask-needed-005",
+    "ask-needed-008",
+    "ask-needed-011",
+    "ask-needed-014",
+    "ask-not-002",
+    "ask-not-005",
+    "ask-not-008",
+    "ask-not-011",
+    "ask-not-014"
+  ],
+  "concurrency": 6,
+  "shiki": {
+    "commit": "e3faa37",
+    "yuiGuideSha256": "dc1cdd2a90211a3063c4e3e6f61d670891d75ba23acf0978e806e30847d762cb"
+  },
+  "mock": false,
+  "budget": {
+    "limitUsd": 1.8,
+    "ledger": "eval/results/ledger.jsonl"
+  },
+  "fingerprint": {
+    "tasks": "f700bd2f3f19d5a85059e903dd2bd28fddd72c1630ad8a4b516010ac45231e30",
+    "scorer": "0e98f477070118f99b3ad43d4a102e2acee998a565db09f91bdd6f181a4b5d64",
+    "guide": "ff8f875caf14cba9de1fe1f4a013bd817863fe6ed326dbc236ccbec35f5e8b24",
+    "tools": "4ad08ab50c881ccbc4680ec8b3ceb3a3e72f0ac41864b5dec7698917a58c5db3"
+  },
+  "modelSettings": {
+    "claude-haiku-5.5": {
+      "api": "anthropic",
+      "baseUrlEnv": "CLAUDE_EVAL_BASE_URL",
+      "baseUrlDefault": "https://api.anthropic.com/v1",
+      "apiKeyEnv": "CLAUDE_EVAL_API_KEY",
+      "model": "claude-haiku-5-5",
+      "maxTokensParam": "max_tokens",
+      "maxTokens": 8192,
+      "price": {
+        "input": 0.1,
+        "cachedInput": 0.01,
+        "output": 0.5,
+        "asOf": "2026-12-31"
+      },
+      "effort": {
+        "low": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        }
+      }
+    }
+  }
+}

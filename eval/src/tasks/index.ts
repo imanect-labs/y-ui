@@ -9,7 +9,10 @@ import { CARDS_TASKS, GANTT_TASKS, QUADRANT_TASKS } from "./handwritten-v08.js";
 import { CALC_TASKS } from "./calc.js";
 import { CHECKLIST_TASKS, COMPARE_TASKS, PROSCONS_TASKS, SWOT_TASKS } from "./handwritten-v09.js";
 import { APP_TASKS, ASK_TASKS, CALLOUT_TASKS, MAP_TASKS, PLAN_TASKS, RADAR_TASKS, TREEMAP_TASKS } from "./handwritten-v10.js";
-import type { EvalTask } from "./types.js";
+import { ASK_NEEDED_TASKS, ASK_NOT_TASKS } from "./ask.js";
+import { CONVERT_TASKS, followupTask, QUERY_TASKS, REDO_TASKS } from "./followup.js";
+import { toolResultTasks } from "./tool-results.js";
+import type { Category, EvalTask } from "./types.js";
 
 export const TASKS_PATH = join(dirname(fileURLToPath(import.meta.url)), "../../tasks/tasks.jsonl");
 
@@ -27,7 +30,9 @@ function parseGold(id: string, src: string): Figure {
   return r.figure;
 }
 
-function fromHandwritten(h: Handwritten, category: "flow" | "stack" | "timeline" | "steps" | "tree" | "cards" | "quadrant" | "gantt" | "calc" | "compare" | "proscons" | "swot" | "checklist" | "app" | "ask" | "plan" | "radar" | "treemap" | "callout" | "map"): EvalTask {
+type HandwrittenCategory = "flow" | "stack" | "timeline" | "steps" | "tree" | "cards" | "quadrant" | "gantt" | "calc" | "compare" | "proscons" | "swot" | "checklist" | "app" | "ask" | "plan" | "radar" | "treemap" | "callout" | "map" | "bar" | "line" | "pie" | "stat" | "progress";
+
+function fromHandwritten(h: Handwritten, category: HandwrittenCategory): EvalTask {
   const alt = (h.alt ?? []).map((s) => parseGold(h.id, s));
   const r = parseBlock(h.gold, { final: true });
   const problems = r.diagnostics.filter((d) => d.severity !== "info");
@@ -80,6 +85,12 @@ export function buildTasks(): EvalTask[] {
     ...TREEMAP_TASKS.map((h) => fromHandwritten(h, "treemap")),
     ...CALLOUT_TASKS.map((h) => fromHandwritten(h, "callout")),
     ...MAP_TASKS.map((h) => fromHandwritten(h, "map")),
+    ...toolResultTasks(),
+    ...REDO_TASKS.map((f) => followupTask(f, "followup-redo", parseGold)),
+    ...CONVERT_TASKS.map((f) => followupTask(f, "followup-convert", parseGold)),
+    ...QUERY_TASKS.map((f) => followupTask(f, "followup-query", parseGold)),
+    ...ASK_NEEDED_TASKS.map((t): EvalTask => ({ id: t.id, category: "ask-needed", question: t.question, context: t.context, expect: "none", acceptKinds: ["ask"], askTopics: t.topics })),
+    ...ASK_NOT_TASKS.map((h) => ({ ...fromHandwritten(h, h.kind as HandwrittenCategory), category: "ask-not" as Category })),
   ];
 }
 

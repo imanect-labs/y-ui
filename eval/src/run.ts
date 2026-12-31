@@ -1,6 +1,5 @@
 /** 評価の実行。結果は 1 生成 1 行の JSONL に追記し、途中から再開できる。 */
 
-import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,13 +7,18 @@ import { endpointChat, runArm, type ArmOutcome, type ChatFn } from "./arms.js";
 import { HttpError, type Endpoint } from "./client.js";
 import { mockChat } from "./mock.js";
 import { armApplies, type ArmId, type Padding, type ShikiTool } from "./prompts.js";
+import { Budget, readLedger, StopRun, type LedgerEntry, type Price } from "./budget.js";
+import { extractYui } from "./extract/yui.js";
+import { classify, type Failure } from "./failure.js";
+import { fingerprint, sha256, type Fingerprint } from "./fingerprint.js";
 import { scoreTask, type Score } from "./score.js";
+import { scoreAskNeeded } from "./score-dialog.js";
 import type { EvalTask } from "./tasks/types.js";
 
 const MODELS_PATH = join(dirname(fileURLToPath(import.meta.url)), "../models.json");
 
 interface ModelConfig {
-  api?: "openai" | "gemini" | "responses";
+  api?: "openai" | "gemini" | "responses" | "anthropic";
   /** 1 分あたりのリクエスト数の上限。 */
   rpm?: number;
   /** 追加で送るヘッダ（秘密情報は書かない）。 */
@@ -28,6 +32,10 @@ interface ModelConfig {
   model: string;
   maxTokensParam: "max_tokens" | "max_completion_tokens";
   maxTokens: number;
+  /** 単価。--budget-usd で上限を決めて回すモデルに要る。 */
+  price?: Price;
+  /** effort によらず送る追加パラメータ。 */
+  body?: Record<string, unknown>;
   effort: Record<string, Record<string, unknown>>;
 }
 
@@ -53,7 +61,7 @@ export function resolveEndpoint(name: string, effort: string): Endpoint {
   const ep: Endpoint = {
     baseUrl: baseUrl!,
     model: (cfg.modelEnv && process.env[cfg.modelEnv]) || cfg.model,
-    extraBody,
+    extraBody: { ...(cfg.body ?? {}), ...extraBody },
     maxTokensParam: cfg.maxTokensParam,
     maxTokens: cfg.maxTokens,
     timeoutMs: 300_000,
@@ -80,10 +88,12 @@ export interface RunConfig {
   mock: boolean;
   /** この実行で送るリクエスト数の上限（修正ループの再送も数える）。無料枠を超えないための歯止め。 */
   maxRequests?: number;
+  /** 費用の上限（USD）と台帳。台帳は実行をまたいで積み上がる。 */
+  budget?: { limitUsd: number; ledger: string };
 }
 
-/** 日次の割り当てを使い切った・リクエスト数の上限に達した。ここで実行を止める（再開できる）。 */
-export class StopRun extends Error {}
+export { StopRun } from "./budget.js";
+export { sha256 } from "./fingerprint.js";
 
 /**
  * 429 の扱い。日次の割り当て切れ（Gemini の `…PerDay…`）なら実行を止める。
@@ -123,6 +133,10 @@ export interface ResultRecord {
   error?: string;
   outcome?: Omit<ArmOutcome, "extraction"> & { extraction: Omit<ArmOutcome["extraction"], "figures"> & { figures: number } };
   score?: Score;
+  /** 採点か、図の取り出し方を変えたとき: 変える前のやり方での採点。 */
+  scoreBefore?: Score;
+  /** 不合格の理由。 */
+  failure?: Failure;
   at: string;
 }
 
@@ -155,6 +169,8 @@ async function withRetry<T>(fn: () => Promise<T>, log: (msg: string) => void): P
       return await fn();
     } catch (e) {
       if (e instanceof StopRun) throw e;
+      // 鍵の誤り・残高切れは、続けても全部失敗する
+      if (e instanceof HttpError && (e.status === 401 || e.status === 402)) throw new StopRun(`提供元に断られました: ${e.message}`);
       if (e instanceof HttpError && e.status === 429) {
         const q = classify429(e.body);
         if (q.daily) throw new StopRun(`日次の割り当てを使い切りました: ${e.body.slice(0, 300)}`);
@@ -172,8 +188,42 @@ async function withRetry<T>(fn: () => Promise<T>, log: (msg: string) => void): P
   }
 }
 
+/** 出力を採点し、不合格の理由を付ける。 */
+export function judge(task: EvalTask, outcome: ArmOutcome): Pick<ResultRecord, "score" | "scoreBefore" | "failure"> {
+  const score = scoreTask(task, outcome.extraction, outcome.text);
+  const failure = classify(task, outcome.extraction, score, outcome.text, outcome);
+  const out: Pick<ResultRecord, "score" | "scoreBefore" | "failure"> = { score, ...(failure ? { failure } : {}) };
+  // 変える前の採点。2026-12-30 より前は、往復ごとの文章を改行なしでつないでから図を取り出していた。
+  // 2026-12-31 までは、聞くべき依頼で、確かめることの一覧を決めつけた図と数えていた
+  const old = task.category === "ask-needed";
+  if (outcome.textParts || old) {
+    const text = outcome.textParts?.join("") ?? outcome.text;
+    const ex = outcome.textParts ? extractYui(text) : outcome.extraction;
+    out.scoreBefore = old ? scoreAskNeeded(task, ex, text, false) : scoreTask(task, ex, text);
+  }
+  return out;
+}
+
+/** 同じ出力先に、課題・採点・説明の版が違う結果を混ぜない。 */
+function checkFingerprint(path: string, now: Fingerprint): void {
+  if (!existsSync(path)) return;
+  const prev = (JSON.parse(readFileSync(path, "utf8")) as { fingerprint?: Fingerprint }).fingerprint;
+  if (!prev) return;
+  const diff = (Object.keys(now) as (keyof Fingerprint)[]).filter((k) => prev[k] !== now[k]);
+  if (diff.length > 0) throw new Error(`この出力先の前の実行と ${diff.join("・")} が違います。別の --run-id にしてください`);
+}
+
 export async function run(cfg: RunConfig, log: (msg: string) => void = console.log): Promise<void> {
   mkdirSync(cfg.outDir, { recursive: true });
+  const print = fingerprint(cfg.tasks, cfg.arms, cfg.shiki);
+  checkFingerprint(join(cfg.outDir, "config.json"), print);
+  const models = loadModels();
+  if (!cfg.mock) {
+    const unpriced = cfg.models.filter((m) => !models[m]?.price);
+    const priced = cfg.models.filter((m) => models[m]?.price);
+    if (priced.length > 0 && !cfg.budget) throw new Error(`${priced.join(", ")} は課金されます。--budget-usd で費用の上限を指定してください`);
+    if (cfg.budget && unpriced.length > 0) throw new Error(`${unpriced.join(", ")} は models.json に単価が無いので、費用の上限を守れません`);
+  }
   const path = resultsPath(cfg.outDir);
   const done = new Set(readResults(cfg.outDir).filter((r) => r.ok).map((r) => r.key));
   // Shiki の説明は作業ツリーから読むので、コミットだけでは入力を復元できない。読んだ本文も残す。
@@ -183,30 +233,34 @@ export async function run(cfg: RunConfig, log: (msg: string) => void = console.l
   const shiki = cfg.shiki ? { commit: cfg.shiki.commit, ...(guideFile ? { yuiGuideSha256: sha256(guideFile) } : {}) } : null;
   writeFileSync(
     join(cfg.outDir, "config.json"),
-    JSON.stringify({ ...cfg, tasks: cfg.tasks.map((t) => t.id), shiki }, null, 2),
+    JSON.stringify({ ...cfg, tasks: cfg.tasks.map((t) => t.id), shiki, fingerprint: print, modelSettings: Object.fromEntries(cfg.models.map((m) => [m, models[m]])) }, null, 2),
   );
 
   const jobs: (() => Promise<void>)[] = [];
   const limiterState = { nextAt: 0, sent: 0 };
   let stopped: string | null = null;
-  // 課題ごとに全方式を並べる（途中で割り当てが切れても、方式間で同じ課題が揃うように）。
-  for (const model of cfg.models) {
-    for (const effort of cfg.efforts) {
-      const ep = cfg.mock ? null : resolveEndpoint(model, effort);
-      for (let seed = 0; seed < cfg.seeds; seed++) {
-        for (const task of cfg.tasks) {
+  const budget = cfg.budget && !cfg.mock ? new Budget(cfg.budget.limitUsd, cfg.budget.ledger) : null;
+  const endpoints = new Map(cfg.models.flatMap((m) => cfg.efforts.map((e) => [`${m}|${e}`, cfg.mock ? null : resolveEndpoint(m, e)] as const)));
+  // 課題ごとに全モデル・全方式を並べる（途中で上限や割り当てに達しても、同じ課題が揃うように）。
+  for (let seed = 0; seed < cfg.seeds; seed++) {
+    for (const task of cfg.tasks) {
+      for (const model of cfg.models) {
+        for (const effort of cfg.efforts) {
+          const ep = endpoints.get(`${model}|${effort}`)!;
           for (const arm of cfg.arms) {
             if (!armApplies(arm, task)) continue;
             const padChars = cfg.pad?.chars ?? 0;
             const key = [task.id, arm, model, effort, seed, padChars].join("|");
             if (done.has(key)) continue;
             jobs.push(async () => {
-              const call: ChatFn = ep ? limited(endpointChat(ep), limiterState, ep.rpm, cfg.maxRequests) : mockChat(arm, task);
+              const send = ep ? limited(endpointChat(ep), limiterState, ep.rpm, cfg.maxRequests) : mockChat(arm, task);
+              const price = models[model]?.price;
+              const call: ChatFn = budget && ep && price ? budget.wrap(send, { runId: cfg.runId, model, price, maxTokens: ep.maxTokens }) : send;
               const rec: ResultRecord = { key, runId: cfg.runId, taskId: task.id, category: task.category, arm, model, effort, seed, padChars, ok: false, at: new Date().toISOString() };
               try {
                 const outcome = await withRetry(() => runArm(arm, task, call, cfg.shiki, cfg.pad), log);
                 rec.ok = true;
-                rec.score = scoreTask(task, outcome.extraction);
+                Object.assign(rec, judge(task, outcome));
                 rec.outcome = { ...outcome, extraction: { ...outcome.extraction, figures: outcome.extraction.figures.length } };
               } catch (e) {
                 // 止める理由（割り当て切れ・上限）は結果に残さない（再開時にやり直す）。
@@ -235,8 +289,18 @@ export async function run(cfg: RunConfig, log: (msg: string) => void = console.l
       if (finished % 25 === 0 || finished === jobs.length) log(`  ${finished} / ${jobs.length}`);
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, cfg.concurrency) }, worker));
+  try {
+    await Promise.all(Array.from({ length: Math.max(1, cfg.concurrency) }, worker));
+  } finally {
+    budget?.close();
+  }
   log(`送ったリクエスト: ${limiterState.sent} 件`);
+  if (budget) {
+    // この実行の分を結果と一緒に残す（台帳そのものは実行をまたぐ）
+    const mine = readLedger(budget.path).filter((e: LedgerEntry) => e.runId === cfg.runId);
+    writeFileSync(join(cfg.outDir, "ledger.jsonl"), mine.map((e) => `${JSON.stringify(e)}\n`).join(""));
+    log(`使った額: この実行 $${mine.reduce((s, e) => s + e.usd, 0).toFixed(4)}、台帳の合計 $${budget.spent.toFixed(4)}（上限 $${budget.limitUsd}）`);
+  }
   if (stopped) log(`途中で止めました（同じ --run-id で再開できます）: ${stopped}`);
 }
 
@@ -251,20 +315,19 @@ export async function rescore(outDir: string, tasks: EvalTask[], shiki: ShikiToo
     if (rec.ok && rec.outcome && task) {
       const o = rec.outcome;
       const replay: ChatFn = async () => ({ text: o.text, toolCalls: o.toolCalls.map((c, i) => ({ id: `r${i}`, ...c })), totalMs: o.totalMs });
-      // A は修正ループの途中経過を、G・H は説明を読みに行く往復を保存していないので、最終出力だけで採点し直す
-      // （G・H の最終出力は F と同じく本文中の ```ui ブロック）。
-      const arm = rec.arm === "A2" ? "A" : rec.arm === "G" || rec.arm === "H" ? "F" : rec.arm;
-      const outcome = await runArm(arm, task, replay, shiki);
-      rec.score = scoreTask(task, outcome.extraction);
+      // A は修正ループの途中経過を、G・H・I は説明を読みに行く往復を保存していないので、最終出力だけで採点し直す
+      // （G・H・I の最終出力は F と同じく本文中の ```ui ブロック）。
+      const arm = rec.arm === "A2" ? "A" : rec.arm;
+      const extraction = ["G", "H", "I"].includes(arm) ? extractYui(o.text) : (await runArm(arm, task, replay, shiki)).extraction;
+      const before = rec.score;
+      const next = judge(task, { ...o, extraction });
+      delete rec.failure;
+      Object.assign(rec, next);
+      if (before && !next.scoreBefore && !rec.scoreBefore && before.pass !== next.score!.pass) rec.scoreBefore = before;
       n++;
     }
     out.push(JSON.stringify(rec));
   }
   writeFileSync(resultsPath(outDir), `${out.join("\n")}\n`);
   return n;
-}
-
-/** 評価の入力（Shiki の説明）の本文を識別する。 */
-export function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
 }

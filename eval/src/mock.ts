@@ -84,8 +84,10 @@ function result(text: string, toolCalls: ChatResult["toolCalls"] = []): ChatResu
 export function mockChat(arm: ArmId, task: EvalTask): ChatFn {
   return async (_req, figureReady) => {
     const f = task.gold;
+    if (task.answer) return result(`${task.answer.all.map((any) => any[0]).join("、")} です。`);
+    if (task.askTopics) return result(`${task.askTopics[0]}を教えてください。`);
     if (task.expect === "none" || !f) return result("資料に基づいて回答します。図は不要です。");
-    const lead = "資料をもとに整理しました。\n\n";
+    const lead = `資料をもとに整理しました。${task.table ? `${task.table.expected.length} ${task.table.countUnit}です。` : ""}\n\n`;
     let r: ChatResult;
     switch (arm) {
       case "A":

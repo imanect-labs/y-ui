@@ -7,11 +7,13 @@ import { extractMermaid } from "../src/extract/mermaid.js";
 import { extractYui } from "../src/extract/yui.js";
 import { approxValidate, extractShiki } from "../src/extract/shiki.js";
 import { mockChat } from "../src/mock.js";
-import { armApplies, armIGuide, readRustString, type ArmId } from "../src/prompts.js";
+import { armApplies, armIGuide, DIALOG_CATEGORIES, type ArmId } from "../src/prompts.js";
+import { readRustString } from "../src/rust.js";
 import { COMMON_CATEGORIES, wilson } from "../src/report.js";
 import { scoreTask } from "../src/score.js";
 import { buildTasks, loadTasks } from "../src/tasks/index.js";
 import type { EvalTask } from "../src/tasks/types.js";
+import { FAKE_SHIKI } from "./fake-shiki.js";
 import { checkCase, truncationCases } from "../src/truncation.js";
 
 const tasks = loadTasks();
@@ -33,8 +35,8 @@ describe("課題セット", () => {
     expect(JSON.parse(JSON.stringify(buildTasks()))).toEqual(tasks);
   });
 
-  it("281 件・id は一意", () => {
-    expect(tasks).toHaveLength(281);
+  it("381 件・id は一意", () => {
+    expect(tasks).toHaveLength(381);
     expect(new Set(tasks.map((t) => t.id)).size).toBe(tasks.length);
   });
 });
@@ -186,13 +188,12 @@ describe("模範解答モデルで配線を確かめる", () => {
     H: () => true,
     I: () => true,
   };
-  const fakeShiki = { commit: "test", yuiGuide: "# 図の書き方", tool: { type: "function" as const, function: { name: "emit_ui", description: "", parameters: {} } } };
 
   for (const arm of Object.keys(supported) as ArmId[]) {
     it(`${arm} は表現できる課題で満点`, async () => {
       for (const t of tasks.filter((x) => armApplies(arm, x) && supported[arm](x))) {
-        const outcome = await runArm(arm, t, mockChat(arm, t), fakeShiki);
-        const s = scoreTask(t, outcome.extraction);
+        const outcome = await runArm(arm, t, mockChat(arm, t), FAKE_SHIKI);
+        const s = scoreTask(t, outcome.extraction, outcome.text);
         expect({ id: t.id, pass: s.pass }).toEqual({ id: t.id, pass: true });
       }
     });
@@ -205,7 +206,7 @@ describe("生成途中で切れたとき", () => {
       .map(checkCase)
       .filter((r) => r.exceptions || r.inconsistent || r.shrinks);
     expect(bad).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe("必要なときに書き方を読む方式（G・H）", () => {
@@ -247,6 +248,13 @@ describe("方式 I（Shiki の決まり＋@imanect/yui/guide）", () => {
     expect(out).toContain("不明な種類: donut（使える種類: bar, line");
     expect(uiReference({ name: "ui_reference", arguments: "{" })).toContain("JSON ではありません");
     expect(uiReference({ name: "ui_reference", arguments: "{}" })).toContain("kinds に種類の名前の配列");
+  });
+
+  it("会話の途中の課題は I だけで測る", () => {
+    for (const c of DIALOG_CATEGORIES) {
+      expect(armApplies("I", { category: c } as EvalTask), c).toBe(true);
+      expect(armApplies("F", { category: c } as EvalTask), c).toBe(false);
+    }
   });
 
   it("ask・plan の課題は I で測らない", () => {

@@ -3,15 +3,18 @@
 import { isEmpty, KINDS, parseMarkdown, type Kind } from "@imanect/yui";
 import { kindGuide } from "@imanect/yui/guide";
 import { chat, type ChatMessage, type ChatRequest, type ChatResult, type Endpoint, type ToolDef } from "./client.js";
+import { chatAnthropic } from "./anthropic.js";
 import { chatGemini } from "./gemini.js";
 import { chatResponses } from "./responses.js";
 import { extractJsonui } from "./extract/jsonui.js";
 import { extractMermaid } from "./extract/mermaid.js";
 import { extractYui } from "./extract/yui.js";
 import { extractShiki } from "./extract/shiki.js";
+import { csvQuery, csvTables, type ToolAnswer } from "./csv-query.js";
+import { historyMessages, historySize, joinParts, type DoneCall, type HistorySize } from "./history.js";
 import { buildMessages, type ArmId, type Padding, type ShikiTool } from "./prompts.js";
 import type { Extraction } from "./score.js";
-import type { EvalTask } from "./tasks/types.js";
+import type { EvalTask, ToolStep } from "./tasks/types.js";
 
 /** Shiki と同じく、検証に失敗したら最大 2 回まで直させる。 */
 const SHIKI_MAX_REPAIRS = 2;
@@ -19,9 +22,16 @@ const SHIKI_MAX_REPAIRS = 2;
 export type ChatFn = (req: ChatRequest, figureReady?: (text: string) => boolean) => Promise<ChatResult>;
 
 export function endpointChat(ep: Endpoint): ChatFn {
+  if (ep.api === "anthropic") return (req, figureReady) => chatAnthropic(ep, req, figureReady);
   if (ep.api === "gemini") return (req, figureReady) => chatGemini(ep, req, figureReady);
   if (ep.api === "responses") return (req, figureReady) => chatResponses(ep, req, figureReady);
   return (req, figureReady) => chat(ep, req, figureReady);
+}
+
+export interface GuideUse {
+  read: string[];
+  written: string[];
+  unread: string[];
 }
 
 export interface ArmOutcome {
@@ -31,7 +41,15 @@ export interface ArmOutcome {
   text: string;
   toolCalls: { name: string; arguments: string }[];
   turns: number;
-  usage: { promptTokens: number; completionTokens: number; reasoningTokens: number };
+  usage: { promptTokens: number; completionTokens: number; reasoningTokens: number; cachedTokens?: number };
+  /** 往復ごとの文章（2 つ以上に分かれたときだけ）。text は、これを改行でつないだもの。 */
+  textParts?: string[];
+  /** 方式 I: 書き方を読んだ種類、図に書いた種類、読まずに書いた種類。 */
+  guide?: GuideUse;
+  /** 方式 I: この回答が次の発話以降の履歴に入れる量（文字数）。 */
+  history?: HistorySize;
+  /** 実際に応答した提供元（中継のサービスが返したとき）。 */
+  providers?: string[];
   ttftMs?: number;
   firstFigureMs?: number;
   totalMs: number;
@@ -54,6 +72,7 @@ function addUsage(acc: ArmOutcome["usage"], r: ChatResult): void {
   acc.promptTokens += r.usage?.promptTokens ?? 0;
   acc.completionTokens += r.usage?.completionTokens ?? 0;
   acc.reasoningTokens += r.usage?.reasoningTokens ?? 0;
+  if (r.usage?.cachedTokens !== undefined) acc.cachedTokens = (acc.cachedTokens ?? 0) + r.usage.cachedTokens;
 }
 
 export async function runArm(arm: ArmId, task: EvalTask, call: ChatFn, shiki: ShikiTool | null, pad?: Padding): Promise<ArmOutcome> {
@@ -117,9 +136,9 @@ export async function runArm(arm: ArmId, task: EvalTask, call: ChatFn, shiki: Sh
   if (arm === "G" || arm === "H") {
     if (!shiki?.yuiGuide) throw new Error("方式 G・H には Shiki のソース（--shiki-root）の yui_guide.md が必要です");
     const guide = shiki.yuiGuide;
-    return runOnDemand(messages, call, YUI_GUIDE_TOOL, (c) => (c.name === "yui_guide" ? guide : `不明なツール: ${c.name}`), usage, promptChars);
+    return runOnDemand(messages, call, [YUI_GUIDE_TOOL], (c) => (c.name === "yui_guide" ? guide : `不明なツール: ${c.name}`), usage, promptChars);
   }
-  if (arm === "I") return runOnDemand(messages, call, UI_REFERENCE_TOOL, uiReference, usage, promptChars);
+  if (arm === "I") return runArmI(task, messages, call, shiki, usage);
 
   const yui = arm === "B" || arm === "C" || arm === "F";
   const ready = yui ? yuiReady : arm === "D" ? fenceClosed("uijson") : fenceClosed("mermaid");
@@ -187,8 +206,8 @@ export function uiReference(c: { name: string; arguments: string }): string {
     .join("\n\n");
 }
 
-/** 書き方を読みに行くための往復の上限（読む → 書く、に 1 回の余裕）。 */
-const ON_DEMAND_MAX_TURNS = 3;
+/** 往復の上限。guide: 書き方を読んで書く（1 回の余裕）。csv: csv_query のある課題（Shiki の既定）。 */
+export const TURN_LIMITS = { guide: 3, csv: 6 };
 
 /**
  * 方式 G・H・I: system には短い案内だけを置き、書き方はモデルがツールを呼んだときに返す。
@@ -197,27 +216,30 @@ const ON_DEMAND_MAX_TURNS = 3;
 async function runOnDemand(
   messages: ChatMessage[],
   call: ChatFn,
-  tool: ToolDef,
-  respond: (c: { name: string; arguments: string }) => string,
+  tools: ToolDef[],
+  respond: (c: { name: string; arguments: string }) => string | Promise<string>,
   usage: ArmOutcome["usage"],
   promptChars: number,
+  maxTurns = TURN_LIMITS.guide,
 ): Promise<ArmOutcome> {
   let elapsed = 0;
-  let text = "";
+  const parts: string[] = [];
+  const providers = new Set<string>();
   let ttftMs: number | undefined;
   let firstFigureMs: number | undefined;
   const allCalls: { id: string; name: string; arguments: string }[] = [];
   const finishReasons: string[] = [];
   let turns = 0;
-  for (let i = 0; i < ON_DEMAND_MAX_TURNS; i++) {
+  for (let i = 0; i < maxTurns; i++) {
     turns++;
-    const r = await call({ messages, tools: [tool] }, yuiReady);
+    const r = await call({ messages, tools }, yuiReady);
     if (ttftMs === undefined && r.ttftMs !== undefined) ttftMs = elapsed + r.ttftMs;
     if (firstFigureMs === undefined && r.firstFigureMs !== undefined) firstFigureMs = elapsed + r.firstFigureMs;
     elapsed += r.totalMs;
     addUsage(usage, r);
     finishReasons.push(r.finishReason ?? "");
-    text += r.text;
+    parts.push(r.text);
+    if (r.provider) providers.add(r.provider);
     allCalls.push(...r.toolCalls);
     if (r.toolCalls.length === 0) break;
     messages.push({
@@ -225,10 +247,10 @@ async function runOnDemand(
       content: r.text || null,
       tool_calls: r.toolCalls.map((c, j) => ({ id: c.id || `call_${i}_${j}`, type: "function" as const, function: { name: c.name, arguments: c.arguments || "{}" } })),
     });
-    r.toolCalls.forEach((c, j) => {
-      messages.push({ role: "tool", tool_call_id: c.id || `call_${i}_${j}`, content: respond(c) });
-    });
+    for (const [j, c] of r.toolCalls.entries()) messages.push({ role: "tool", tool_call_id: c.id || `call_${i}_${j}`, content: await respond(c) });
   }
+  // 往復ごとの文章は別の段落。つなげると、前置きの直後の ```ui が行頭から外れて図に見えなくなる。
+  const text = joinParts(parts);
   const extraction = extractYui(text);
   const out: ArmOutcome = {
     extraction,
@@ -238,11 +260,130 @@ async function runOnDemand(
     turns,
     usage,
     totalMs: elapsed,
-    promptChars: promptChars + JSON.stringify(tool).length,
+    promptChars: promptChars + tools.reduce((n, t) => n + JSON.stringify(t).length, 0),
     finishReasons,
   };
+  if (parts.filter((p) => p !== "").length > 1) out.textParts = parts;
+  if (providers.size) out.providers = [...providers];
   if (ttftMs !== undefined) out.ttftMs = ttftMs;
   if (firstFigureMs !== undefined && extraction.figures.length > 0) out.firstFigureMs = firstFigureMs;
   return out;
 }
 
+
+// ------------------------------------------------------------ 方式 I
+
+/** 道具の結果から図を書く課題で渡す csv.query（名前は、Shiki が送信時に `.` を `_` に写した形）。 */
+export function csvQueryTool(description: string): ToolDef {
+  return {
+    type: "function",
+    function: {
+      name: "csv_query",
+      description,
+      parameters: {
+        type: "object",
+        properties: { node_id: { type: "string", description: "CSV のノード ID（テーブル名 data）" }, sql: { type: "string", description: "読み取り専用 SELECT（主 CSV は data）" } },
+        required: ["node_id", "sql"],
+      },
+    },
+  };
+}
+
+function done(s: ToolStep): DoneCall {
+  const args = JSON.stringify(s.arguments);
+  return { name: s.name, arguments: args, result: s.result ?? uiReference({ name: s.name, arguments: args }), ok: true };
+}
+
+const kindsOf = (args: string): string[] => {
+  try {
+    const k = (JSON.parse(args || "{}") as { kinds?: unknown }).kinds;
+    return Array.isArray(k) ? k.map((x) => String(x).trim().toLowerCase()) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** 文章の中の ```ui ブロックの種類（読めなかったブロックも、1 行目の先頭の語で数える）。 */
+export function writtenKinds(text: string): string[] {
+  const out = new Set<string>();
+  for (const seg of parseMarkdown(text, { final: true })) {
+    if (seg.type !== "ui") continue;
+    const kind = seg.result.figure?.kind ?? seg.kind ?? /^\s*([a-z]+)/i.exec(seg.source)?.[1]?.toLowerCase();
+    if (kind && (KINDS as readonly string[]).includes(kind)) out.add(kind);
+  }
+  return [...out];
+}
+
+/**
+ * 読まずに書いた種類。図を書いた時点までに読んだ種類（同じ往復の中で後から読んだものは含めない）と、
+ * 会話に残っている書き方（前のターンで読んだもの）を「読んだ」とみなす。
+ */
+export function guideUse(turns: { text: string; calls: { name: string; arguments: string }[] }[], inHistory: string[]): GuideUse {
+  const read = new Set<string>();
+  const written = new Set<string>();
+  const unread = new Set<string>();
+  for (const t of turns) {
+    for (const k of writtenKinds(t.text)) {
+      written.add(k);
+      if (!read.has(k) && !inHistory.includes(k)) unread.add(k);
+    }
+    for (const c of t.calls) if (c.name === "ui_reference") for (const k of kindsOf(c.arguments)) read.add(k);
+  }
+  return { read: [...read], written: [...written], unread: [...unread] };
+}
+
+/** 会話の途中の課題のメッセージ（system の後ろ）。 */
+export function dialogMessages(task: EvalTask, shiki: ShikiTool): ChatMessage[] {
+  if (!shiki.history) throw new Error("会話の途中の課題には、作業記録を履歴に残す版の Shiki のソース（--shiki-root）が必要です");
+  const turns = (task.history ?? []).map((t) => ({ user: t.user, calls: t.calls.map(done), answer: t.answer }));
+  const out: ChatMessage[] = historyMessages(turns, task.question, shiki.history);
+  if (task.toolSteps?.length) {
+    const steps = task.toolSteps.map(done);
+    out.push({ role: "assistant", content: null, tool_calls: steps.map((c, i) => ({ id: `given_${i}`, type: "function" as const, function: { name: c.name, arguments: c.arguments } })) });
+    steps.forEach((c, i) => out.push({ role: "tool", tool_call_id: `given_${i}`, content: c.result }));
+  }
+  return out;
+}
+
+/** 道具への返事。csv_query は、課題に入っている CSV に対して実際に実行する。 */
+export function respondI(task: EvalTask): (c: { name: string; arguments: string }) => Promise<ToolAnswer> {
+  const tables = csvTables(task);
+  return async (c) => (c.name === "csv_query" && tables.size > 0 ? csvQuery(tables, c.arguments) : { result: uiReference(c), ok: true });
+}
+
+/** 方式 I の往復の上限。csv_query のある課題は、集計し直してから書けるようにする。 */
+export function maxTurnsI(task: EvalTask): number {
+  return csvTables(task).size > 0 ? TURN_LIMITS.csv : TURN_LIMITS.guide;
+}
+
+/** 方式 I の道具。csv_query は、それを使った会話の課題にだけ渡す。 */
+export function toolsI(task: EvalTask, shiki: ShikiTool | null): ToolDef[] {
+  const usesCsv = [...(task.toolSteps ?? []), ...(task.history ?? []).flatMap((t) => t.calls)].some((s) => s.name === "csv_query");
+  if (!usesCsv) return [UI_REFERENCE_TOOL];
+  if (!shiki?.csvQueryDescription) throw new Error("道具の結果を使う課題には、csv.query のある Shiki のソース（--shiki-root）が必要です");
+  return [csvQueryTool(shiki.csvQueryDescription), UI_REFERENCE_TOOL];
+}
+
+async function runArmI(task: EvalTask, base: ChatMessage[], call: ChatFn, shiki: ShikiTool | null, usage: ArmOutcome["usage"]): Promise<ArmOutcome> {
+  const messages = task.history || task.toolSteps ? [base[0]!, ...dialogMessages(task, shiki!)] : base;
+  const promptChars = messages.reduce((n, m) => n + (m.content?.length ?? 0), 0);
+  const turns: { text: string; calls: DoneCall[] }[] = [];
+  const respond = respondI(task);
+  const spy: ChatFn = async (req, ready) => {
+    const r = await call(req, ready);
+    turns.push({ text: r.text, calls: [] });
+    return r;
+  };
+  const answer = async (c: { name: string; arguments: string }) => {
+    const a = await respond(c);
+    turns.at(-1)!.calls.push({ name: c.name, arguments: c.arguments || "{}", ...a });
+    return a.result;
+  };
+  const out = await runOnDemand(messages, spy, toolsI(task, shiki), answer, usage, promptChars, maxTurnsI(task));
+  const inHistory = (task.history ?? []).flatMap((t) => t.calls).filter((c) => c.name === "ui_reference").flatMap((c) => kindsOf(JSON.stringify(c.arguments)));
+  out.guide = guideUse(turns, inHistory);
+  if (shiki?.history) {
+    out.history = historySize(turns.map((t) => t.text), [...(task.toolSteps ?? []).map(done), ...turns.flatMap((t) => t.calls)], shiki.history);
+  }
+  return out;
+}

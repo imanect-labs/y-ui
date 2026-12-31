@@ -59,7 +59,7 @@ interface ResponsesEvent {
     status?: string;
     error?: { code?: string; message?: string } | null;
     incomplete_details?: { reason?: string } | null;
-    usage?: { input_tokens?: number; output_tokens?: number; output_tokens_details?: { reasoning_tokens?: number } };
+    usage?: { input_tokens?: number; output_tokens?: number; output_tokens_details?: { reasoning_tokens?: number }; input_tokens_details?: { cached_tokens?: number } };
   };
   error?: { code?: string; message?: string };
   message?: string;
@@ -122,6 +122,8 @@ export async function chatResponses(ep: Endpoint, req: ChatRequest, figureReady?
             out.usage = { promptTokens: u.input_tokens ?? 0, completionTokens: u.output_tokens ?? 0 };
             const r = u.output_tokens_details?.reasoning_tokens;
             if (r !== undefined) out.usage.reasoningTokens = r;
+            const cached = u.input_tokens_details?.cached_tokens;
+            if (cached !== undefined) out.usage.cachedTokens = cached;
           }
           out.finishReason = ev.type === "response.incomplete" ? "length" : out.toolCalls.length > 0 ? "tool_calls" : "stop";
           return;

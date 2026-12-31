@@ -5,7 +5,8 @@ import { loadTasks } from "../src/tasks/index.js";
 describe("予備評価", () => {
   it("種類ごとに等間隔で選ぶ", () => {
     const s = sampleTasks(loadTasks(), 3);
-    expect(s).toHaveLength(88);
+    expect(s.some((t) => t.history || t.toolSteps)).toBe(false);
+    expect(s).toHaveLength(92);
     expect(s.filter((t) => t.category === "flow").map((t) => t.id)).toEqual(["flow-001", "flow-007", "flow-014"]);
   });
 
