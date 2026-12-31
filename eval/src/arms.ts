@@ -3,6 +3,7 @@
 import { isEmpty, KINDS, parseMarkdown, type Kind } from "@imanect/yui";
 import { kindGuide } from "@imanect/yui/guide";
 import { chat, type ChatMessage, type ChatRequest, type ChatResult, type Endpoint, type ToolDef } from "./client.js";
+import { chatAnthropic } from "./anthropic.js";
 import { chatGemini } from "./gemini.js";
 import { chatResponses } from "./responses.js";
 import { extractJsonui } from "./extract/jsonui.js";
@@ -20,6 +21,7 @@ const SHIKI_MAX_REPAIRS = 2;
 export type ChatFn = (req: ChatRequest, figureReady?: (text: string) => boolean) => Promise<ChatResult>;
 
 export function endpointChat(ep: Endpoint): ChatFn {
+  if (ep.api === "anthropic") return (req, figureReady) => chatAnthropic(ep, req, figureReady);
   if (ep.api === "gemini") return (req, figureReady) => chatGemini(ep, req, figureReady);
   if (ep.api === "responses") return (req, figureReady) => chatResponses(ep, req, figureReady);
   return (req, figureReady) => chat(ep, req, figureReady);

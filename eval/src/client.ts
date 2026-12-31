@@ -23,7 +23,7 @@ export interface ChatRequest {
 
 export interface Endpoint {
   /** API の形式。既定は OpenAI 互換（Chat Completions）。 */
-  api?: "openai" | "gemini" | "responses";
+  api?: "openai" | "gemini" | "responses" | "anthropic";
   baseUrl: string;
   apiKey?: string;
   model: string;

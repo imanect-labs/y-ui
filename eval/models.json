@@ -344,5 +344,62 @@
         }
       }
     }
+  },
+  "claude-haiku-4.5": {
+    "api": "anthropic",
+    "baseUrlEnv": "CLAUDE_EVAL_BASE_URL",
+    "baseUrlDefault": "https://api.anthropic.com/v1",
+    "apiKeyEnv": "CLAUDE_EVAL_API_KEY",
+    "model": "claude-haiku-4-5",
+    "maxTokensParam": "max_tokens",
+    "maxTokens": 8192,
+    "price": {
+      "input": 1.0,
+      "cachedInput": 0.1,
+      "output": 5.0,
+      "asOf": "2026-12-31"
+    },
+    "effort": {
+      "low": {},
+      "high": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 4096
+        }
+      }
+    }
+  },
+  "claude-haiku-5.5": {
+    "api": "anthropic",
+    "baseUrlEnv": "CLAUDE_EVAL_BASE_URL",
+    "baseUrlDefault": "https://api.anthropic.com/v1",
+    "apiKeyEnv": "CLAUDE_EVAL_API_KEY",
+    "model": "claude-haiku-5-5",
+    "maxTokensParam": "max_tokens",
+    "maxTokens": 8192,
+    "price": {
+      "input": 0.1,
+      "cachedInput": 0.01,
+      "output": 0.5,
+      "asOf": "2026-12-31"
+    },
+    "effort": {
+      "low": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      },
+      "high": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "high"
+        }
+      }
+    }
   }
 }

@@ -33,6 +33,15 @@ OpenRouter（Chat Completions、`OPENROUTER_API_KEY`）で呼ぶモデル。単�
 
 提供元によって量子化と単価が違うので、1 つに固定し、ほかへの切り替えを禁じる（`provider.only`・`allow_fallbacks: false`）。単価が上の値を超えたら断らせる（`max_price`）。effort=low は、深さを選べるモデルでは思考 low、入り切りしか無いモデルでは思考なし。
 
+Claude API（Messages API、`CLAUDE_EVAL_API_KEY`）で直接呼ぶモデル。単価は 2026-12-31 に確かめた値。
+
+| 名前 | モデル | 単価 | effort=low |
+|---|---|---|---|
+| `claude-haiku-4.5` | `claude-haiku-4-5` | 1.00 / 0.10 / 5.00 | 思考なし |
+| `claude-haiku-5.5` | `claude-haiku-5-5` | 0.10 / 0.01 / 0.50（入力 10 万トークンまで） | 思考 adaptive・effort low |
+
+思考のブロックは次の往復に送り返さず、キャッシュの指定も付けない（Shiki の呼び出しの既定と同じ）。そのため、キャッシュから読んだ入力は 0 になる。
+
 思考の深さ（effort）ごとの追加パラメータは `eval/models.json`。**実機での確認が必要:** Luna に Chat Completions の `reasoning_effort` が効くか、Gemma 4 の思考の切り替えが vLLM で `chat_template_kwargs.enable_thinking` で効くか。Gemma の vLLM は `--enable-auto-tool-choice --tool-call-parser gemma4` を付けて起動する（方式 A に必要）。
 
 ## 3. 方式
@@ -261,3 +270,7 @@ pnpm eval baseline eval/results/<名前> --out <ファイル>  # モデルを並
 - **図の取り出し方を 1 つ変えた。** 往復ごとの文章を、これまでは区切りなしでつないでいたが、Shiki と同じく改行でつなぐ。区切りなしだと、道具を呼ぶ前の文に続いた ` ```ui ` が行の途中になり、画面では描ける図を「図なし」と数えてしまう。変える前のつなぎ方での採点も `scoreBefore` に残し、`baseline` の表に並べて出す。2026-10-27 の I（直した後）の 552 件は、今の採点でも 1 件ずつ同じ判定（518 件合格）になることをテストで確かめている。
 - 2026-10-27 の結果との違い: Shiki の `yui_guide.md` に、その後、地図の書き方が足されている。新しい基準と 2026-10-27 の Luna の差には、この説明の違いと、呼び出し先（OpenCode Go の Responses API と OpenRouter の Chat Completions）の違いが入る。
 - 200 行の折れ線の課題は、値を 3 桁までにした。幅 360px 以下で、最後の点に付ける 4 桁の値（`4,338`）が図の右端から約 1px はみ出す（描画側の問題。課題の正解は描画のテストにも使われる）。
+
+### 2026-12-31（Claude API を直接呼べるようにした。課題と採点は変えていない）
+
+- `eval/src/anthropic.ts` と、`claude-haiku-4.5`・`claude-haiku-5.5` の設定を足した。

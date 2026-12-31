@@ -17,7 +17,7 @@ import type { EvalTask } from "./tasks/types.js";
 const MODELS_PATH = join(dirname(fileURLToPath(import.meta.url)), "../models.json");
 
 interface ModelConfig {
-  api?: "openai" | "gemini" | "responses";
+  api?: "openai" | "gemini" | "responses" | "anthropic";
   /** 1 分あたりのリクエスト数の上限。 */
   rpm?: number;
   /** 追加で送るヘッダ（秘密情報は書かない）。 */
