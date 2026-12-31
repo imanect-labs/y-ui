@@ -12,6 +12,7 @@ import { extractYui } from "./extract/yui.js";
 import { classify, type Failure } from "./failure.js";
 import { fingerprint, sha256, type Fingerprint } from "./fingerprint.js";
 import { scoreTask, type Score } from "./score.js";
+import { scoreAskNeeded } from "./score-dialog.js";
 import type { EvalTask } from "./tasks/types.js";
 
 const MODELS_PATH = join(dirname(fileURLToPath(import.meta.url)), "../models.json");
@@ -192,10 +193,13 @@ export function judge(task: EvalTask, outcome: ArmOutcome): Pick<ResultRecord, "
   const score = scoreTask(task, outcome.extraction, outcome.text);
   const failure = classify(task, outcome.extraction, score, outcome.text, outcome);
   const out: Pick<ResultRecord, "score" | "scoreBefore" | "failure"> = { score, ...(failure ? { failure } : {}) };
-  if (outcome.textParts) {
-    // 2026-12-30 より前は、往復ごとの文章を改行なしでつないでから図を取り出していた
-    const joined = outcome.textParts.join("");
-    out.scoreBefore = scoreTask(task, extractYui(joined), joined);
+  // 変える前の採点。2026-12-30 より前は、往復ごとの文章を改行なしでつないでから図を取り出していた。
+  // 2026-12-31 までは、聞くべき依頼で、確かめることの一覧を決めつけた図と数えていた
+  const old = task.category === "ask-needed";
+  if (outcome.textParts || old) {
+    const text = outcome.textParts?.join("") ?? outcome.text;
+    const ex = outcome.textParts ? extractYui(text) : outcome.extraction;
+    out.scoreBefore = old ? scoreAskNeeded(task, ex, text, false) : scoreTask(task, ex, text);
   }
   return out;
 }

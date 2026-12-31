@@ -1,7 +1,7 @@
 /** 回す前の費用の見積もり。モデルは呼ばない。 */
 
 import { toSource } from "@imanect/yui";
-import { dialogMessages, toolsI, uiReference } from "./arms.js";
+import { dialogMessages, maxTurnsI, toolsI, uiReference } from "./arms.js";
 import { costOf, worstCase, type Price } from "./budget.js";
 import { buildMessages, type ShikiTool } from "./prompts.js";
 import type { EvalTask } from "./tasks/types.js";
@@ -17,7 +17,6 @@ const HIGH_TOKENIZER = 1.5;
 const PROSE_TOKENS = 60;
 /** 思考の出力（1 往復あたり）。見込みと、多めの見積もり。 */
 const THINKING = { likely: 50, high: 1000 };
-const MAX_TURNS = 3;
 
 export interface Estimate {
   generations: number;
@@ -51,7 +50,7 @@ export function estimate(tasks: EvalTask[], seeds: number, price: Price, maxToke
     out.usd += costOf(price, { promptTokens: input, completionTokens: output }) * seeds;
     out.highUsd += costOf(price, { promptTokens: input * HIGH_TOKENIZER, completionTokens: (output + (THINKING.high - THINKING.likely) * c.turns.length) * HIGH_TOKENIZER }) * seeds;
     const last = { role: "user" as const, content: "あ".repeat(c.turns.at(-1)! + maxTokens * 2) };
-    out.maxUsd += worstCase(price, { messages: [last] }, maxTokens) * MAX_TURNS * seeds;
+    out.maxUsd += worstCase(price, { messages: [last] }, maxTokens) * maxTurnsI(t) * seeds;
   }
   return out;
 }

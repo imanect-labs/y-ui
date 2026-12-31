@@ -25,8 +25,8 @@ export function loadRun(dir: string): RunDir {
 /** 比べてはいけない理由（空なら、全モデルが同じ課題・同じ採点・同じ説明の版でそろっている）。 */
 export function mismatches(runs: RunDir[]): string[] {
   const out: string[] = [];
-  for (const k of ["tasks", "scorer", "guide"] as const) {
-    if (new Set(runs.map((r) => r.fingerprint?.[k] ?? `無し:${r.dir}`)).size > 1) out.push(`${{ tasks: "課題", scorer: "採点", guide: "説明" }[k]}の版が違う実行が混ざっています`);
+  for (const k of ["tasks", "scorer", "guide", "tools"] as const) {
+    if (new Set(runs.map((r) => r.fingerprint?.[k] ?? (k === "tools" && r.fingerprint ? "記録なし" : `無し:${r.dir}`))).size > 1) out.push(`${{ tasks: "課題", scorer: "採点", guide: "説明", tools: "道具" }[k]}の版が違う実行が混ざっています`);
   }
   const by = groupBy(runs.flatMap((r) => r.recs), (r) => r.model);
   const jobs = (rs: ResultRecord[]) => new Set(rs.filter((r) => r.ok).map((r) => `${r.taskId}|${r.arm}|${r.effort}|${r.seed}`));
@@ -67,7 +67,7 @@ export function renderBaseline(runs: RunDir[]): string {
   out.push("## 条件", "");
   out.push(bad.length ? `**そろっていません:**\n${bad.map((b) => `- ${b}`).join("\n")}` : "全モデルが、同じ課題・同じ採点・同じ説明の版でそろっています。", "");
   const fp = runs[0]?.fingerprint;
-  if (fp) out.push(`課題 \`${fp.tasks.slice(0, 12)}\`、採点 \`${fp.scorer.slice(0, 12)}\`、説明 \`${fp.guide.slice(0, 12)}\`、Shiki \`${runs[0]!.shikiCommit ?? "不明"}\``, "");
+  if (fp) out.push(`課題 \`${fp.tasks.slice(0, 12)}\`、採点 \`${fp.scorer.slice(0, 12)}\`、説明 \`${fp.guide.slice(0, 12)}\`${fp.tools ? `、道具 \`${fp.tools.slice(0, 12)}\`` : ""}、Shiki \`${runs[0]!.shikiCommit ?? "不明"}\``, "");
 
   out.push("## 合格率", "", ...head(["", ...models]));
   out.push(each("生成", (rs) => rs.length));

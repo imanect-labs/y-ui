@@ -188,6 +188,14 @@ function askFigures(figures: Figure[]): { asked: Figure[]; text: string } {
   return { asked, text: asked.map((f) => JSON.stringify(f)).join("\n") };
 }
 
+/**
+ * 確かめることだけを並べた一覧（checklist）。どの項目も足りないことに触れ、済みの印が 1 つも無いもの。
+ * 何かを決めつけた図ではなく、質問の一部とみなす。
+ */
+function isQuestionList(f: Figure, topics: string[]): boolean {
+  return f.kind === "checklist" && f.items.length > 0 && f.items.every((i) => i.state === "todo" && topics.some((t) => mentions(JSON.stringify(i), t)));
+}
+
 export function askedHow(ex: Extraction, text: string): { how: "card" | "text" | "none"; words: string } {
   const cards = askFigures(ex.figures);
   if (cards.asked.length > 0) return { how: "card", words: `${cards.text}\n${proseOf(text)}` };
@@ -195,12 +203,18 @@ export function askedHow(ex: Extraction, text: string): { how: "card" | "text" |
   return lines.length > 0 ? { how: "text", words: lines.join("\n") } : { how: "none", words: "" };
 }
 
-/** 聞くべき依頼: 足りないことを聞き、決めつけた図を出していなければ合格。 */
-export function scoreAskNeeded(task: EvalTask, ex: Extraction, text: string): Score {
+/**
+ * 聞くべき依頼: 足りないことを聞き、決めつけた図を出していなければ合格。
+ * @param lists 確かめることの一覧を質問の一部とみなすか（2026-12-31 までの採点では、決めつけた図と数えていた）。
+ */
+export function scoreAskNeeded(task: EvalTask, ex: Extraction, text: string, lists = true): Score {
+  const topics = task.askTopics ?? [];
   const { how, words } = askedHow(ex, text);
+  // 一覧を出しただけでは聞いたことにならない。文章で聞いているときに、聞く中身として読む
+  const asked = lists && how === "text" ? ex.figures.filter((f) => isQuestionList(f, topics)) : [];
   // 文章で聞くときは、質問の前の文で何が足りないかを言うことが多いので、文章全体で見る
-  const topicOk = (task.askTopics ?? []).some((t) => mentions(how === "text" ? proseOf(text) : words, t));
-  const drew = ex.figures.length - askFigures(ex.figures).asked.length;
+  const topicOk = asked.length > 0 || topics.some((t) => mentions(how === "text" ? proseOf(text) : words, t));
+  const drew = ex.figures.length - askFigures(ex.figures).asked.length - asked.length;
   const pass = how !== "none" && topicOk && drew === 0;
   return { pass, semantic: pass ? 1 : 0, syntaxOk: ex.syntaxOk, produced: ex.figures.length > 0, kindOk: true, fabricated: 0, detail: { asked: how, topicOk, drew } };
 }
